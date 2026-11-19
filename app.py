@@ -442,7 +442,8 @@ class MainWindow(QMainWindow):
         if self.export_page.is_running():
             event.ignore()
             self.tabs.setCurrentIndex(0)
-            self.export_page.show_status("working", "กำลังค้นหา", "กรุณารอให้การส่งออกเสร็จก่อนปิดโปรแกรม")
+            if self.export_page.status_title.property("state") == "working":
+                self.export_page.show_status("working", "กำลังค้นหา", "กรุณารอให้การส่งออกเสร็จก่อนปิดโปรแกรม")
         else:
             super().closeEvent(event)
 
