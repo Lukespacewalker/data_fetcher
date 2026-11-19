@@ -1,35 +1,16 @@
 import re
-import sqlalchemy
-from sqlalchemy.sql import text
-import pandas as pd
+from datetime import date, timedelta
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
 import numpy as np
-from functools import reduce
+import pandas as pd
 from PySide6.QtCore import QDate
-
-from fhir.resources.patient import Patient
-
-def make_sorter(l):
-    """
-    Create a dict from the list to map to 0..len(l)
-    Returns a mapper to map a series to this custom sort order
-    """
-    sort_order = {k: v for k, v in zip(l, range(len(l)))}
-    return lambda s: s.map(lambda x: sort_order[x])
+from sqlalchemy import URL, bindparam, create_engine, text
 
 
-def aggreagator(x, y):
-    if x == y:
-        return x
-    if x != y:
-        if np.nan in [x]:
-            return y
-        if np.NaN in [y]:
-            return x
-        return x
-
-
-def reducder(series):
-    return reduce(aggreagator, series)
+class NoMatchesError(Exception):
+    """The selected complaint and dates returned no visits."""
 
 
 lab_dict = {
@@ -75,9 +56,16 @@ lab_dict = {
 
 
 class Fetcher:
-    def __init__(self, username: str, password: str, address: str, port: str, database_name: str) -> None:
-        url = f"mysql+mysqlconnector://{username}:{password}@{address}:{port}/{database_name}"
-        self.engine = sqlalchemy.create_engine(url)
+    def __init__(self, username: str, password: str, address: str, port: str | int, database_name: str):
+        url = URL.create(
+            "mysql+mysqlconnector",
+            username=username,
+            password=password,
+            host=address,
+            port=int(port),
+            database=database_name,
+        )
+        self.engine = create_engine(url, connect_args={"connection_timeout": 10})
         self.has_gotten_key = False
 
     def getkey(self):
@@ -90,65 +78,76 @@ class Fetcher:
         '''
         self.drinking_df = self.call_database(drinking_query)
 
-    def change_template(self, path):
+    def change_template(self, path: Path):
         self.template = pd.read_excel(path)
 
-    def call_database(self, sql):
-        with self.engine.connect().execution_options(autocommit=False) as conn:
-            query = conn.execute(text(sql))
-            df = pd.DataFrame(query.fetchall())
-            return df
+    def close(self):
+        self.engine.dispose()
 
-    def main(self, cc: str, start_date: str, end_date: str | None = None):
-        if not self.has_gotten_key:
-            self.getkey()
-            self.has_gotten_key = True
-        end_date_query = f'AND OPD.vstdate <= "{end_date}"' if end_date is not None else ""
-        main_query = f'''
+    def call_database(self, sql: str, params: dict | None = None, *, expanding: str | None = None):
+        statement = text(sql)
+        if expanding:
+            statement = statement.bindparams(bindparam(expanding, expanding=True))
+        with self.engine.connect() as conn:
+            result = conn.execute(statement, params)
+            return pd.DataFrame.from_records(result.fetchall(), columns=list(result.keys()))
+
+    def main(self, cc: str, start_date: date, end_date: date | None = None):
+        end_date_clause = 'AND OPD.vstdate <= :end_date' if end_date is not None else ''
+        date_params = {"start_date": start_date.isoformat()}
+        if end_date is not None:
+            date_params["end_date"] = end_date.isoformat()
+
+        main_df = self.call_database(f'''
             SELECT PT.pname,PT.fname,PT.lname,PT.sex,OPD.hn,PT.cid,PT.birthday,OPD.vn,OPD.vstdate,OPDILL.cc_persist_disease,OPD.smoking_type_id,OPD.drinking_type_id,OPD.bw,OPD.height,OPD.waist,OPD.bps,OPD.bpd,OPD.pulse,OPD.rr,XR.report_text,OPD.cc FROM opdscreen OPD
                 INNER JOIN patient PT ON PT.hn = OPD.hn
                 LEFT JOIN xray_report XR ON XR.vn = OPD.vn
                 LEFT JOIN opd_ill_history OPDILL ON OPDILL.hn = OPD.hn
-                WHERE OPD.vstdate >= "{start_date}" {end_date_query} AND OPD.cc LIKE "%{cc}%"
-        '''
-        main_df = self.call_database(main_query)
+                WHERE OPD.vstdate >= :start_date {end_date_clause} AND OPD.cc LIKE :complaint
+        ''', {**date_params, "complaint": f"%{cc}%"})
+        if main_df.empty:
+            raise NoMatchesError
 
-        need_to_check_xray_again_hn = main_df[pd.isna(
-            main_df["report_text"])]["hn"].unique()
-        if len(need_to_check_xray_again_hn) > 0:
-            joined_xray_again_hn = ','.join(need_to_check_xray_again_hn)
-            xray_again_query = f'''
+        if not self.has_gotten_key:
+            self.getkey()
+            self.has_gotten_key = True
+
+        missing_xray_hns = main_df.loc[main_df["report_text"].isna(), "hn"].unique().tolist()
+        if missing_xray_hns:
+            xray_df = self.call_database(f'''
                     SELECT OPD.hn,XR.report_text FROM opdscreen OPD
                     LEFT JOIN xray_report XR ON XR.vn = OPD.vn
-                    WHERE OPD.hn IN ({joined_xray_again_hn}) AND OPD.vstdate >= "{start_date}" AND (XR.report_text LIKE "%CXR%" OR XR.report_text LIKE "%CHEST%")
-            '''
-            xray_again_df = self.call_database(xray_again_query)
-            if not xray_again_df.empty:
-                xray_again_df = xray_again_df.groupby(
-                    'hn', as_index=False).agg(reducder)
-                cat = pd.concat([main_df, xray_again_df], axis="index")
-                main_df = cat.groupby(
-                    'hn', as_index=False).agg(reducder)
+                    WHERE OPD.hn IN :hns AND OPD.vstdate >= :start_date {end_date_clause}
+                        AND (XR.report_text LIKE '%CXR%' OR XR.report_text LIKE '%CHEST%')
+            ''', {
+                **date_params,
+                "start_date": (start_date - timedelta(days=3)).isoformat(),
+                "hns": missing_xray_hns,
+            }, expanding="hns")
+            if not xray_df.empty:
+                main_df = main_df.groupby("hn", as_index=False).first()
+                xray_by_hn = xray_df.groupby("hn")["report_text"].first()
+                main_df["report_text"] = (
+                    main_df["report_text"].astype("string").fillna(main_df["hn"].map(xray_by_hn))
+                )
 
-        joined_hn = ','.join(main_df["hn"].unique())
-        joined_vn = ','.join(main_df["vn"].unique())
-        lab_query = f'''
+        lab_df = self.call_database('''
             SELECT OPD.vn,LO.lab_items_code,LO.lab_items_name_ref,LO.lab_order_result FROM opdscreen OPD
                 LEFT JOIN lab_head LH ON LH.vn = OPD.vn
                 INNER JOIN lab_order LO ON LO.lab_order_number = LH.lab_order_number
-                WHERE OPD.vn IN ({joined_vn}) AND LO.lab_order_result IS NOT NULL
-        '''
-        lab_df = self.call_database(lab_query)
-        allergy_query = f'''
+                WHERE OPD.vn IN :vns AND LO.lab_order_result IS NOT NULL
+        ''', {"vns": main_df["vn"].unique().tolist()}, expanding="vns")
+        allergy_df = self.call_database('''
             SELECT hn, group_concat(agent SEPARATOR "; ") as agent FROM opd_allergy
-                WHERE hn IN ({joined_hn})
+                WHERE hn IN :hns
                 GROUP BY hn
-        '''
-        allergy_df = self.call_database(allergy_query)
+        ''', {"hns": main_df["hn"].unique().tolist()}, expanding="hns")
 
-        lab_df = lab_df.drop(lab_df[lab_df["lab_items_code"].apply(lambda c: c not in lab_dict.keys())].index, axis="rows") \
-            .sort_values(by=["lab_items_code"], key=make_sorter(list(lab_dict.keys()))) \
-            .replace({"lab_items_code": lab_dict})
+        lab_order = {code: index for index, code in enumerate(lab_dict)}
+        lab_df = lab_df.loc[lab_df["lab_items_code"].isin(lab_dict)].sort_values(
+            by="lab_items_code", key=lambda codes: codes.map(lab_order), kind="stable",
+        )
+        lab_df["lab_items_code"] = lab_df["lab_items_code"].map(lab_dict)
 
         lab_df['lab_items_code'] = pd.Categorical(
             lab_df['lab_items_code'], ordered=True, categories=lab_df['lab_items_code'].unique())
@@ -167,9 +166,9 @@ class Fetcher:
         if not lab_df.empty:
             main_df = main_df.merge(lab_df, on="vn", how="left")
 
-        main_df = main_df.groupby('hn', as_index=False).agg(reducder)
+        main_df = main_df.groupby("hn", as_index=False).first()
 
-        main_df.rename(columns={
+        main_df = main_df.rename(columns={
             "pname": "Title",
             "fname": "Name",
             "lname": "Surname",
@@ -191,67 +190,52 @@ class Fetcher:
             "pulse": "PE-Pulse",
             "rr": "PE-RR",
             "report_text": "Image-ChestXray",
-        }, inplace=True)
+        })
 
-        main_df["HX-UnderlyingDisease"] = main_df["HX-UnderlyingDisease"].str.replace(
-            ",", ";").str.replace("/", ";").str.strip()
-        main_df["HX-UnderlyingDisease"] = np.where(
-            main_df["HX-UnderlyingDisease"] == "", np.NaN, main_df["HX-UnderlyingDisease"])
-        main_df["HX-UnderlyingDisease"].fillna("-", inplace=True)
-        main_df["HX-Allergy"].fillna("-", inplace=True)
-        main_df["HX-Smoking"] = main_df["HX-Smoking"].str.replace(
-            "ไม่เคยสูบ", "-")
-        main_df["HX-Alcohol"] = main_df["HX-Alcohol"].str.replace(
-            "ไม่ดื่ม", "-")
-        main_df["Image-ChestXray"] = main_df["Image-ChestXray"].str.replace(
-            "�", "").str.strip()
-        main_df["PE-Weight"].replace(0, np.NAN, inplace=True)
-        main_df["PE-Waist"].replace(0, np.NAN, inplace=True)
-        main_df["PE-SBP"].replace(0, np.NAN, inplace=True)
-        main_df["PE-DBP"].replace(0, np.NAN, inplace=True)
-        main_df["PE-Pulse"].replace(0, np.NAN, inplace=True)
-        main_df["PE-RR"].replace(0, np.NAN, inplace=True)
+        disease = main_df["HX-UnderlyingDisease"].astype("string")
+        main_df["HX-UnderlyingDisease"] = (
+            disease.str.replace(",", ";").str.replace("/", ";").str.strip().replace("", "-").fillna("-")
+        )
+        main_df["HX-Allergy"] = main_df["HX-Allergy"].astype("string").fillna("-")
+        main_df["HX-Smoking"] = main_df["HX-Smoking"].astype("string").str.replace("ไม่เคยสูบ", "-")
+        main_df["HX-Alcohol"] = main_df["HX-Alcohol"].astype("string").str.replace("ไม่ดื่ม", "-")
+        main_df["Image-ChestXray"] = main_df["Image-ChestXray"].astype("string").str.replace("�", "").str.strip()
+        zero_as_missing = ["PE-Weight", "PE-Waist", "PE-SBP", "PE-DBP", "PE-Pulse", "PE-RR"]
+        main_df[zero_as_missing] = main_df[zero_as_missing].replace(0, np.nan)
         if "Lipid-LDL" in main_df:
-            main_df["Lipid-LDL"] = pd.to_numeric(
-                main_df["Lipid-LDL"], errors='coerce')
-        if "UA-Sq.Epi" in main_df:
-            main_df["UA-Sq.Epi"] = np.where(pd.isna(main_df["UA-Color"]), main_df["UA-Sq.Epi"],
-                                            np.where(pd.isna(main_df["UA-Sq.Epi"]), "-", main_df["UA-Sq.Epi"]))
+            main_df["Lipid-LDL"] = pd.to_numeric(main_df["Lipid-LDL"], errors="coerce")
+        if {"UA-Sq.Epi", "UA-Color"}.issubset(main_df.columns):
+            epi = main_df["UA-Sq.Epi"].astype(object)
+            main_df["UA-Sq.Epi"] = epi.mask(main_df["UA-Color"].notna() & epi.isna(), "-")
 
-        return main_df.fillna("")
+        return main_df.astype(object).where(main_df.notna(), "")
 
-    def get_data(self, cc: str, start_date: QDate, end_date: QDate | None = None):
-        # YYYY-MM-DDout = template.copy()
-        if end_date is not None:
-            output = self.main(cc, start_date.addDays(-3).toString(
-                "yyyy-MM-dd"), end_date.toString("yyyy-MM-dd"))
-        else:
-            output = self.main(
-                cc, start_date.addDays(-3).toString("yyyy-MM-dd"))
-        output = output[output["VisitDate"] >= 
-            start_date]
-        out = self.template.copy()
+    def get_data(
+        self,
+        cc: str,
+        start_date: QDate,
+        end_date: QDate | None = None,
+        *,
+        output_dir: Path = Path("outputs"),
+    ) -> str:
+        output = self.main(cc, start_date.toPython(), end_date.toPython() if end_date is not None else None)
+        out = self.template.reindex(self.template.index.union(output.index))
         for col in output.columns:
             out[col] = output[col]
-        column_to_move = out.pop("cc")
-        out.insert(0, "cc", column_to_move)
-        name = re.sub(r"[^\u0E00-\u0E7Fa-zA-Z' \.]", "_", cc)
-        end_date_string = "" if end_date is None else f"{end_date.toString('yyyy-MM-dd')}"
-        fullname = f"output_{name}{start_date.toString('yyyy-MM-dd')}{end_date_string}.xlsx"
-        out.sort_values(by="VisitNumber").to_excel(
-            f"outputs/{fullname}")
-        return fullname
-
-    def get_fhir_data(self, start_date: QDate, end_date: QDate | None = None):
-        # YYYY-MM-DDout = template.copy()
+        out.insert(0, "cc", out.pop("cc"))
+        name = re.sub(r"[^\u0E00-\u0E7Fa-zA-Z'. ]", "_", cc)
+        dates = start_date.toString("yyyy-MM-dd")
         if end_date is not None:
-            output = self.main2(start_date.toString(
-                "yyyy-MM-dd"), end_date.toString("yyyy-MM-dd"))
-        else:
-            output = self.main2(start_date.toString("yyyy-MM-dd"))
-        output = output[output["VisitDate"] >= 
-            start_date]
-        pobj = {
+            dates += end_date.toString("yyyy-MM-dd")
+        filename = f"output_{name[:255 - len('output_.xlsx') - len(dates)]}{dates}.xlsx"
 
-        }
-        
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=output_dir, suffix=".xlsx", delete=False) as file:
+            temporary_path = Path(file.name)
+        try:
+            out.sort_values(by="VisitNumber").to_excel(temporary_path, engine="openpyxl")
+            temporary_path.replace(output_dir / filename)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+        return filename
