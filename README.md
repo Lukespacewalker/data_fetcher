@@ -1,18 +1,35 @@
-# โปรแกรมดึงข้อมูลจาก  HosXP
+# Data Fetcher สำหรับ HosXP
 
-## ทดสอบบน Windows 11
-Interface ของโปรแกรมอาจแสดงผลไม่ถูกต้องบน Widows 10 (ซึ่งไม่มี Windows 10 ให้ทดสอบ) และบน MacOSX และ Linux (ซึ่งไม่สนใจ)
+โปรแกรม Windows 11 สำหรับค้นหาข้อมูลการมาตรวจจาก HosXP ตามอาการสำคัญและช่วงวันที่ แล้วส่งออกเป็น Excel จากเทมเพลตที่เลือก
 
-## โหลดโปรแกรม
-[v 1.00](https://github.com/Lukespacewalker/data_fetcher/releases/tag/v1)
+## วิธีใช้
 
-## Build โปรแกรม
-### ความต้องการ
-Python 3.11
-### คำสั่ง
-1. `python -m venv .venv`
-2. `./.venv/Scripts/Activate.ps1`
-3. `pip install -r requirements.txt`
-4. `pip install pyinstaller`
-5. `pyinstaller app.spec`
-6.  คัดลอก config.json และ templates ไปยัง dist
+1. เปิด `dist\data-fetcher\data-fetcher.exe` จากโฟลเดอร์โปรแกรมที่มีสิทธิ์เขียนไฟล์
+2. ไปที่แท็บ **การเชื่อมต่อ** แล้วกรอกข้อมูล MySQL ด้วยบัญชีที่มีสิทธิ์อ่านข้อมูล กด **บันทึกการตั้งค่า** เพื่อใช้ค่าเดิมเมื่อเปิดโปรแกรมครั้งถัดไป
+3. ที่แท็บ **ค้นหาและส่งออก** กรอกอาการสำคัญ เลือกวันที่เริ่มต้น วันที่สิ้นสุด (ถ้าต้องการ) และเทมเพลต ช่วงค้นหารวมทั้งวันเริ่มต้นและวันสิ้นสุดที่เลือก
+4. กด **ค้นหาและส่งออก Excel** เมื่อเสร็จแล้วเปิดไฟล์หรือเปิดโฟลเดอร์ `outputs` ได้จากหน้าผลการส่งออก
+
+โปรแกรมใช้ธีมสว่างหรือมืดตาม Windows และมีเทมเพลต Excel สองไฟล์ในตัว หากต้องการเพิ่มเทมเพลต ให้วางไฟล์ `.xlsx` ในโฟลเดอร์ `templates` ข้างไฟล์ EXE แล้วเปิดโปรแกรมใหม่
+
+รุ่น EXE บันทึกการตั้งค่าใน `config.json` ข้างโปรแกรม ส่วนการรันจากซอร์สใช้ `config.local.json` หากย้ายจากรุ่นเดิม ให้คัดลอกไฟล์ตั้งค่าที่ใช้งานอยู่ไปยังตำแหน่งและชื่อไฟล์ที่ตรงกับวิธีรัน ไฟล์ตั้งค่ามีรหัสผ่าน MySQL จึงควรเก็บไว้ในโฟลเดอร์ที่จำกัดการเข้าถึง
+
+## รันจากซอร์สและ build บน Windows
+
+ทดสอบบน Windows 11 x64 ด้วย Python 3.15.2 และ Qt 6.12.0 (PySide6 Essentials) เปิด PowerShell ในโฟลเดอร์โปรเจกต์แล้วรัน
+
+```powershell
+py -3.15 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+```
+
+สร้างโปรแกรมแบบโฟลเดอร์ที่เปิดได้โดยไม่ต้องติดตั้ง Python เพิ่ม
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install PyInstaller==6.22.3
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm app.spec
+```
+
+เก็บไฟล์ใน `dist\data-fetcher` ไว้ด้วยกันเมื่อย้ายโปรแกรม ไฟล์ตั้งค่าและผลส่งออกจะถูกสร้างระหว่างใช้งาน
+
+ดาวน์โหลดโปรแกรมรุ่นเดิมได้ที่ [GitHub Releases v1](https://github.com/Lukespacewalker/data_fetcher/releases/tag/v1)

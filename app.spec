@@ -1,44 +1,39 @@
-# -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
 
-
-block_cipher = None
+root = Path(SPECPATH)
+templates = [
+    (str(root / "templates" / name), "templates")
+    for name in ("OMCheckupTemplate.xlsx", "OMCheckupTemplate_old.xlsx")
+]
 
 
 a = Analysis(
-    ['app.py'],
+    [str(root / "app.py")],
     pathex=[],
     binaries=[],
-    datas=[],
-    hiddenimports=[],
+    datas=templates,
+    hiddenimports=["mysql.connector", "mysql.connector.locales.eng.client_error"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[],
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
     noarchive=False,
 )
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
     [],
-    name='data-fetcher',
+    exclude_binaries=True,
+    name="data-fetcher",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
+    icon=str(root / "icons" / "data-fetcher.ico"),
 )
+
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="data-fetcher")

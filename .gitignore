@@ -1,4 +1,6 @@
 .venv
+.python/
+config.local.json
 outputs/*
 dist
 build
