@@ -14,7 +14,8 @@ from modules.appearance import apply_appearance
 class NavigationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        if os.name != "nt":
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication([])
         apply_appearance(cls.app, False)
 
@@ -24,6 +25,7 @@ class NavigationTests(unittest.TestCase):
         path = Path(folder.name)
         self.window = MainWindow(path / "config.json", [path / "test.xlsx"], path / "outputs")
         self.addCleanup(self.window.close)
+        self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         self.window.show()
         self.app.processEvents()
 
@@ -47,6 +49,10 @@ class NavigationTests(unittest.TestCase):
         self.window.resize(590, 430)
         self.app.processEvents()
         page = self.window.export_page
+        pane = self.window.export_view
+        pane.verticalScrollBar().setValue(0)
+        search_bottom = page.search.mapTo(pane.viewport(), QPoint(0, page.search.height())).y()
+        self.assertLessEqual(search_bottom, pane.viewport().height())
         detail = "output_" + "example" * 20 + ".xlsx"
         page.show_outcome("success", detail)
         self.app.processEvents()
@@ -55,7 +61,6 @@ class NavigationTests(unittest.TestCase):
         button_bottom = page.search.mapTo(page, QPoint(0, page.search.height())).y()
         self.assertGreater(page.result_panel.y(), button_bottom)
         self.assertEqual(page.details.text(), detail)
-        pane = self.window.export_view
         self.assertEqual(pane.horizontalScrollBar().maximum(), 0)
         bottom = page.open_file.mapTo(pane.viewport(), QPoint(0, page.open_file.height())).y()
         self.assertLessEqual(bottom, pane.viewport().height())

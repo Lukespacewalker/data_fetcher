@@ -257,9 +257,11 @@ class ExportPage(QWidget):
 
         layout = page_layout(self, "ดึงข้อมูล", "ค้นหาข้อมูลจาก HosXP และส่งออกเป็นไฟล์ Excel")
         form_panel, form = card()
+        self.form_layout = form
         layout.addWidget(form_panel)
 
-        form.addWidget(label("เงื่อนไขการค้นหา", "section"))
+        self.form_heading = label("เงื่อนไขการค้นหา", "section")
+        form.addWidget(self.form_heading)
         self.complaint = QLineEdit()
         self.complaint.setPlaceholderText("เช่น ตรวจสุขภาพประจำปี")
         self.complaint.textChanged.connect(self.refresh_search)
@@ -380,6 +382,16 @@ class ExportPage(QWidget):
         direction = QBoxLayout.Direction.TopToBottom if event.size().width() < 690 else QBoxLayout.Direction.LeftToRight
         self.result_row.setDirection(direction)
 
+    def set_short_layout(self, short: bool):
+        if self.form_heading.isHidden() == short:
+            return
+        self.form_heading.setHidden(short)
+        self.layout().setContentsMargins(0, 7 if short else 17, 0, 10)
+        self.layout().setSpacing(8 if short else 12)
+        inset = 11 if short else 20
+        self.form_layout.setContentsMargins(22, inset, 22, inset)
+        self.form_layout.setSpacing(6 if short else 12)
+
     def is_running(self):
         return self._thread is not None
 
@@ -494,6 +506,11 @@ class MainWindow(QMainWindow):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange) and hasattr(self, "tabs"):
             self.update_nav_icons()
+
+    def resizeEvent(self, event: QResizeEvent):
+        super().resizeEvent(event)
+        if hasattr(self, "export_page"):
+            self.export_page.set_short_layout(event.size().height() < 505)
 
     @Slot()
     def schedule_result_reveal(self):
