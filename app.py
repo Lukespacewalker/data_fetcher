@@ -1,10 +1,11 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QLocale, QObject, QSize, Qt, QThread, QUrl, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtCore import QDate, QEvent, QLocale, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QPalette, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -17,12 +18,13 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from modules.appearance import app_icon, apply_appearance
+from modules.appearance import app_icon, apply_appearance, interface_icon
 from modules.settings import ConnectionSettings
 
 
@@ -41,6 +43,21 @@ def card() -> tuple[QFrame, QVBoxLayout]:
     layout.setContentsMargins(22, 20, 22, 20)
     layout.setSpacing(12)
     return panel, layout
+
+
+def page_layout(page: QWidget, title: str, subtitle: str) -> QVBoxLayout:
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(0, 17, 0, 10)
+    layout.setSpacing(12)
+    header = QVBoxLayout()
+    header.setSpacing(4)
+    header.addWidget(label(title, "pageTitle"))
+    description = label(subtitle, "muted")
+    description.setWordWrap(True)
+    header.addWidget(description)
+    layout.addLayout(header)
+    layout.addSpacing(2)
+    return layout
 
 
 def field(title: str, control: QWidget) -> QWidget:
@@ -144,6 +161,7 @@ class ExportJob(QObject):
 class ConnectionPage(QWidget):
     def __init__(self, settings_path: Path):
         super().__init__()
+        self.setObjectName("connectionPage")
         self.settings_path = settings_path
         try:
             settings = ConnectionSettings.load(settings_path)
@@ -154,17 +172,12 @@ class ConnectionPage(QWidget):
             initial_message = "อ่านไฟล์ตั้งค่าไม่ได้ กรุณากรอกและบันทึกใหม่"
             initial_state = "warning"
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 10, 0, 0)
+        layout = page_layout(self, "ตั้งค่า", "ใช้บัญชีที่มีสิทธิ์อ่านฐานข้อมูล HosXP")
         panel, content = card()
         layout.addWidget(panel)
         layout.addStretch()
 
         content.addWidget(label("ตั้งค่า MySQL", "section"))
-        intro = label("ใช้บัญชีที่มีสิทธิ์อ่านฐานข้อมูล HosXP", "muted")
-        intro.setWordWrap(True)
-        content.addWidget(intro)
-        content.addSpacing(6)
 
         self.address = QLineEdit(settings.mysqlAddress)
         self.address.setPlaceholderText("เช่น 127.0.0.1")
@@ -231,29 +244,27 @@ class ConnectionPage(QWidget):
 
 
 class ExportPage(QWidget):
+    result_changed = Signal()
+
     def __init__(self, connection: ConnectionPage, templates: list[Path], output_dir: Path):
         super().__init__()
+        self.setObjectName("searchPage")
         self.connection = connection
         self.output_dir = output_dir
         self._thread = None
         self._job = None
         self._result_file = None
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 10, 0, 0)
-        layout.setSpacing(14)
+        layout = page_layout(self, "ดึงข้อมูล", "ค้นหาข้อมูลจาก HosXP และส่งออกเป็นไฟล์ Excel")
         form_panel, form = card()
-        layout.addWidget(form_panel, 3)
-        status_panel, status = card()
-        status_panel.setObjectName("statusPanel")
-        layout.addWidget(status_panel, 2)
+        layout.addWidget(form_panel)
 
         form.addWidget(label("เงื่อนไขการค้นหา", "section"))
         self.complaint = QLineEdit()
         self.complaint.setPlaceholderText("เช่น ตรวจสุขภาพประจำปี")
         self.complaint.textChanged.connect(self.refresh_search)
         self.complaint.returnPressed.connect(self.start_export)
-        form.addWidget(field("อาการสำคัญ (Chief complaint)", self.complaint))
+        form.addWidget(field("อาการสำคัญ", self.complaint))
 
         self.start_date = date_picker()
         self.end_date = date_picker()
@@ -274,22 +285,42 @@ class ExportPage(QWidget):
             self.template.addItem(path.name, path)
         self.template.setEnabled(bool(templates))
         form.addWidget(field("เทมเพลต Excel", self.template))
-        form.addStretch()
+        form.addSpacing(2)
         self.search = button("ค้นหาและส่งออก Excel", "primary")
         self.search.clicked.connect(self.start_export)
-        form.addWidget(self.search)
+        form.addWidget(self.search, 0, Qt.AlignmentFlag.AlignLeft)
         QWidget.setTabOrder(self.complaint, self.start_date)
         QWidget.setTabOrder(self.start_date, self.limit_dates)
         QWidget.setTabOrder(self.limit_dates, self.end_date)
         QWidget.setTabOrder(self.end_date, self.template)
         QWidget.setTabOrder(self.template, self.search)
 
-        status.addWidget(label("ผลการส่งออก", "section"))
+        self.result_panel, result = card()
+        self.result_panel.setObjectName("statusPanel")
+        result.setContentsMargins(17, 13, 17, 13)
+        self.result_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.result_row.setSpacing(12)
+        result.addLayout(self.result_row)
+        layout.addWidget(self.result_panel)
+        layout.addStretch()
+
+        summary = QHBoxLayout()
+        summary.setSpacing(11)
+        self.result_mark = QLabel()
+        self.result_mark.setObjectName("resultMark")
+        self.result_mark.setFixedSize(22, 22)
+        summary.addWidget(self.result_mark, 0, Qt.AlignmentFlag.AlignTop)
+        status = QVBoxLayout()
+        status.setSpacing(3)
+        summary.addLayout(status, 1)
+        self.result_row.addLayout(summary, 1)
+
         self.status_title = label("", "status")
         self.status_title.setWordWrap(True)
         status.addWidget(self.status_title)
         self.details = label("", "muted")
         self.details.setWordWrap(True)
+        self.details.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         status.addWidget(self.details)
         self.progress = QProgressBar()
@@ -298,26 +329,56 @@ class ExportPage(QWidget):
         self.progress.setAccessibleName("กำลังค้นหาและสร้างไฟล์ Excel")
         self.progress.hide()
         status.addWidget(self.progress)
-        status.addStretch()
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.result_row.addLayout(actions)
         self.open_file = button("เปิดไฟล์ Excel")
         self.open_file.clicked.connect(self.open_result)
         self.open_file.hide()
-        status.addWidget(self.open_file)
-        self.open_folder = button("เปิดโฟลเดอร์ผลลัพธ์")
+        actions.addWidget(self.open_file)
+        self.open_folder = button("เปิดโฟลเดอร์")
         self.open_folder.setEnabled(self.output_dir.is_dir())
         self.open_folder.clicked.connect(self.open_output_folder)
-        status.addWidget(self.open_folder)
+        actions.addWidget(self.open_folder)
 
         if templates:
-            self.show_status("idle", "พร้อมค้นหา", "เลือกเงื่อนไขแล้วกดค้นหาและส่งออก Excel")
+            self.show_status("idle", "ยังไม่มีผลการค้นหา", "ไฟล์ Excel จะถูกบันทึกในโฟลเดอร์ outputs")
         else:
             self.show_status("warning", "ไม่พบเทมเพลต", "เพิ่มไฟล์ .xlsx ในโฟลเดอร์ templates แล้วเปิดโปรแกรมใหม่")
+        self.update_icons()
         self.refresh_search()
 
     def show_status(self, state, title, detail):
         set_status(self.status_title, state, title)
         self.details.setText(detail)
         self.details.setToolTip(detail)
+        self.update_result_icon()
+        self.result_changed.emit()
+
+    def update_result_icon(self):
+        color = self.status_title.palette().color(QPalette.ColorRole.WindowText)
+        icon = interface_icon(self.status_title.property("state"), color)
+        self.result_mark.setPixmap(icon.pixmap(QSize(22, 22), self.devicePixelRatioF()))
+
+    def update_icons(self):
+        palette = self.palette()
+        ink = palette.color(QPalette.ColorRole.WindowText)
+        on_accent = palette.color(QPalette.ColorRole.HighlightedText)
+        self.search.setIcon(interface_icon("export", on_accent))
+        self.open_file.setIcon(interface_icon("open-file", ink))
+        self.open_folder.setIcon(interface_icon("folder", ink))
+        self.update_result_icon()
+
+    def changeEvent(self, event: QEvent):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange) and hasattr(self, "open_folder"):
+            self.update_icons()
+
+    def resizeEvent(self, event: QResizeEvent):
+        super().resizeEvent(event)
+        direction = QBoxLayout.Direction.TopToBottom if event.size().width() < 690 else QBoxLayout.Direction.LeftToRight
+        self.result_row.setDirection(direction)
 
     def is_running(self):
         return self._thread is not None
@@ -335,7 +396,7 @@ class ExportPage(QWidget):
         settings = self.connection.connection_settings()
         error = settings.validation_error()
         if error:
-            self.show_status("error", "ตรวจสอบการเชื่อมต่อ", error + " ในแท็บการเชื่อมต่อ")
+            self.show_status("error", "ตรวจสอบการเชื่อมต่อ", error + " ในหน้าตั้งค่า")
             return
 
         self._result_file = None
@@ -398,45 +459,49 @@ class MainWindow(QMainWindow):
     def __init__(self, settings_path: Path, templates: list[Path], output_dir: Path):
         super().__init__()
         self.setWindowTitle("Data Fetcher · HosXP")
-        self.setMinimumSize(660, 465)
+        self.setMinimumSize(590, 430)
         available = self.screen().availableGeometry()
-        self.resize(min(936, available.width() - 32), min(620, available.height() - 50))
+        self.resize(min(960, available.width() - 32), min(663, available.height() - 50))
 
         workspace = QWidget()
         workspace.setObjectName("workspace")
         layout = QVBoxLayout(workspace)
-        layout.setContentsMargins(22, 20, 22, 22)
-        layout.setSpacing(12)
+        layout.setContentsMargins(22, 10, 22, 12)
         self.setCentralWidget(workspace)
-
-        hero = QFrame()
-        hero.setObjectName("hero")
-        hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(21, 16, 21, 16)
-        hero_layout.setSpacing(15)
-        mark = QLabel()
-        mark.setPixmap(self.windowIcon().pixmap(QSize(48, 48), self.devicePixelRatioF()))
-        mark.setFixedSize(49, 49)
-        hero_layout.addWidget(mark)
-        title_block = QVBoxLayout()
-        title_block.setSpacing(2)
-        title = label("Data Fetcher")
-        title.setObjectName("heroTitle")
-        subtitle = label("ดึงข้อมูลจาก HosXP เป็นไฟล์ Excel")
-        subtitle.setObjectName("heroSubtitle")
-        title_block.addWidget(title)
-        title_block.addWidget(subtitle)
-        hero_layout.addLayout(title_block, 1)
-        layout.addWidget(hero)
 
         self.connection_page = ConnectionPage(settings_path)
         self.export_page = ExportPage(self.connection_page, templates, output_dir)
+        self.export_view = scroll_page(self.export_page)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("workspaceTabs")
+        self.tabs.setTabPosition(QTabWidget.TabPosition.North)
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(scroll_page(self.export_page), "ค้นหาและส่งออก")
-        self.tabs.addTab(scroll_page(self.connection_page), "การเชื่อมต่อ")
+        self.tabs.setIconSize(QSize(16, 16))
+        self.tabs.tabBar().setDrawBase(False)
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.addTab(self.export_view, "ดึงข้อมูล")
+        self.tabs.addTab(scroll_page(self.connection_page), "ตั้งค่า")
         layout.addWidget(self.tabs, 1)
+        self.update_nav_icons()
+        self.export_page.result_changed.connect(self.schedule_result_reveal)
+
+    def update_nav_icons(self):
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        self.tabs.setTabIcon(0, interface_icon("export", ink))
+        self.tabs.setTabIcon(1, interface_icon("connection", ink))
+
+    def changeEvent(self, event: QEvent):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange) and hasattr(self, "tabs"):
+            self.update_nav_icons()
+
+    @Slot()
+    def schedule_result_reveal(self):
+        QTimer.singleShot(0, self.reveal_result)
+
+    def reveal_result(self):
+        if self.tabs.currentWidget() is self.export_view:
+            self.export_view.ensureWidgetVisible(self.export_page.result_panel, 0, 8)
 
     def closeEvent(self, event: QCloseEvent):
         if self.export_page.is_running():
