@@ -355,7 +355,6 @@ class ExportPage(QWidget):
         self._job.completed.connect(self._thread.quit)
         self._thread.finished.connect(self._job.deleteLater)
         self._thread.finished.connect(self.finish_export)
-        self._thread.finished.connect(self._thread.deleteLater)
         self.refresh_search()
         self._thread.start()
 
@@ -372,6 +371,8 @@ class ExportPage(QWidget):
 
     @Slot()
     def finish_export(self):
+        self._thread.wait()
+        self._thread.deleteLater()
         self._thread = None
         self._job = None
         self.progress.hide()
