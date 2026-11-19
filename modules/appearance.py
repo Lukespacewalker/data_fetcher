@@ -72,6 +72,10 @@ QWidget#workspace {
                                 stop:0 $workspace, stop:1 $workspace_tint);
 }
 
+QWidget#workspace[mica="true"], QFrame#captionRow {
+    background: transparent;
+}
+
 QStackedWidget, QWidget#searchPage, QWidget#connectionPage,
 QScrollArea QWidget#qt_scrollarea_viewport {
     background: transparent;
@@ -137,6 +141,11 @@ QFrame#statusPanel {
 QLabel {
     background: transparent;
     color: $text;
+}
+
+QLabel[role="caption"] {
+    font-size: 9.5pt;
+    font-weight: 600;
 }
 
 QLabel[role="pageTitle"] {
