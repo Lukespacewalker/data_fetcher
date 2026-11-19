@@ -1,16 +1,57 @@
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from io import BytesIO
+from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
 import pandas as pd
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import IllegalCharacterError
 from PySide6.QtCore import QDate
 from sqlalchemy import URL, bindparam, create_engine, text
 
 
 class NoMatchesError(Exception):
     """The selected complaint and dates returned no visits."""
+
+
+class HealthInsightValueError(ValueError):
+    def __init__(self, field: str, row: int):
+        self.field = field
+        self.row = row
+        super().__init__(f"Invalid HealthInsight value in {field}, Excel row {row}")
+
+
+def _healthinsight_value(field: str, data_type: str, value):
+    if pd.isna(value) or (isinstance(value, str) and not value.strip()):
+        return None
+
+    if field == "Gender":
+        # HOSxP uses 1 for male and 2 for female. HealthInsight uses 0 and 1.
+        return {1: 0, 2: 1}[Decimal(str(value).strip())]
+
+    if data_type == "Text":
+        text_value = str(value)
+        if len(text_value) > 32767:
+            raise ValueError("Excel text limit exceeded")
+        return text_value
+
+    if data_type == "Number":
+        number = Decimal(str(value).strip())
+        if not isfinite(number):
+            raise ValueError("Excel number must be finite")
+        return number
+
+    if data_type in {"Date (YYYY-MM-DD)", "Date/Time"}:
+        stamp = value if isinstance(value, date) else datetime.fromisoformat(str(value))
+        if isinstance(stamp, datetime) and stamp.tzinfo is not None:
+            raise ValueError("Excel date and time must be timezone-free")
+        return stamp.date() if data_type == "Date (YYYY-MM-DD)" and isinstance(stamp, datetime) else stamp
+
+    raise ValueError("Unsupported HealthInsight data type")
 
 
 lab_dict = {
@@ -67,6 +108,7 @@ class Fetcher:
         )
         self.engine = create_engine(url, connect_args={"connection_timeout": 10})
         self.has_gotten_key = False
+        self._healthinsight_template = None
 
     def getkey(self):
         smoking_query = '''
@@ -78,8 +120,39 @@ class Fetcher:
         '''
         self.drinking_df = self.call_database(drinking_query)
 
-    def change_template(self, path: Path):
-        self.template = pd.read_excel(path)
+    def change_template(self, source: Path | bytes):
+        template = source if isinstance(source, bytes) else Path(source).read_bytes()
+        with pd.ExcelFile(BytesIO(template), engine="openpyxl") as excel:
+            sheets = excel.sheet_names
+            if not {"Data", "Data Dictionary"}.issubset(sheets):
+                self.template = pd.read_excel(excel)
+                self._healthinsight_template = None
+                return
+
+        if sheets != ["Data", "Data Dictionary"]:
+            raise ValueError("Invalid HealthInsight workbook sheets")
+        workbook = load_workbook(BytesIO(template), read_only=True)
+        try:
+            data_rows = workbook["Data"].values
+            headers = next(data_rows, None)
+            if any(value is not None for row in data_rows for value in row):
+                raise ValueError("HealthInsight template Data sheet must be blank below its headers")
+
+            dictionary = list(workbook["Data Dictionary"].iter_rows(min_row=2, max_col=4, values_only=True))
+            data_types = {name: data_type for name, _, _, data_type in dictionary}
+            if (
+                tuple(data_types) != headers
+                or len(dictionary) != len(data_types)
+                or data_types.get("Index") != "Number"
+                or data_types.get("VisitNumber") != "Text"
+            ):
+                raise ValueError("HealthInsight Data headers do not match the dictionary")
+        finally:
+            workbook.close()
+        self._healthinsight_template = template
+        self._healthinsight_columns = {
+            name: (column, data_types[name]) for column, name in enumerate(headers, start=1)
+        }
 
     def close(self):
         self.engine.dispose()
@@ -193,21 +266,61 @@ class Fetcher:
 
         disease = main_df["HX-UnderlyingDisease"].astype("string")
         main_df["HX-UnderlyingDisease"] = (
-            disease.str.replace(",", ";").str.replace("/", ";").str.strip().replace("", "-").fillna("-")
+            disease.str.replace(",", ";").str.replace("/", ";").str.strip()
         )
-        main_df["HX-Allergy"] = main_df["HX-Allergy"].astype("string").fillna("-")
-        main_df["HX-Smoking"] = main_df["HX-Smoking"].astype("string").str.replace("ไม่เคยสูบ", "-")
-        main_df["HX-Alcohol"] = main_df["HX-Alcohol"].astype("string").str.replace("ไม่ดื่ม", "-")
         main_df["Image-ChestXray"] = main_df["Image-ChestXray"].astype("string").str.replace("�", "").str.strip()
         zero_as_missing = ["PE-Weight", "PE-Waist", "PE-SBP", "PE-DBP", "PE-Pulse", "PE-RR"]
         main_df[zero_as_missing] = main_df[zero_as_missing].replace(0, np.nan)
-        if "Lipid-LDL" in main_df:
-            main_df["Lipid-LDL"] = pd.to_numeric(main_df["Lipid-LDL"], errors="coerce")
-        if {"UA-Sq.Epi", "UA-Color"}.issubset(main_df.columns):
-            epi = main_df["UA-Sq.Epi"].astype(object)
-            main_df["UA-Sq.Epi"] = epi.mask(main_df["UA-Color"].notna() & epi.isna(), "-")
+        if self._healthinsight_template is None:
+            main_df["HX-UnderlyingDisease"] = main_df["HX-UnderlyingDisease"].replace("", "-").fillna("-")
+            main_df["HX-Allergy"] = main_df["HX-Allergy"].astype("string").fillna("-")
+            main_df["HX-Smoking"] = main_df["HX-Smoking"].astype("string").str.replace("ไม่เคยสูบ", "-")
+            main_df["HX-Alcohol"] = main_df["HX-Alcohol"].astype("string").str.replace("ไม่ดื่ม", "-")
+            if "Lipid-LDL" in main_df:
+                main_df["Lipid-LDL"] = pd.to_numeric(main_df["Lipid-LDL"], errors="coerce")
+            if {"UA-Sq.Epi", "UA-Color"}.issubset(main_df.columns):
+                epi = main_df["UA-Sq.Epi"].astype(object)
+                main_df["UA-Sq.Epi"] = epi.mask(main_df["UA-Color"].notna() & epi.isna(), "-")
 
         return main_df.astype(object).where(main_df.notna(), "")
+
+    def _write_healthinsight(self, output: pd.DataFrame, path: Path):
+        columns = self._healthinsight_columns
+        fields = output.columns.drop(["cc", "Index"], errors="ignore")
+        if not fields.is_unique or not set(fields).issubset(columns):
+            raise ValueError("HOSxP report fields do not match the HealthInsight template")
+
+        bindings = [(field, *columns[field]) for field in fields]
+        rows = output.sort_values(by="VisitNumber", kind="stable")[fields].itertuples(index=False, name=None)
+        workbook = load_workbook(BytesIO(self._healthinsight_template))
+        try:
+            data = workbook["Data"]
+            for row, values in enumerate(rows, start=2):
+                data.cell(row=row, column=columns["Index"][0], value=row - 1)
+                for (field, column, data_type), value in zip(bindings, values):
+                    try:
+                        converted = _healthinsight_value(field, data_type, value)
+                        if converted is None:
+                            continue
+                        cell = data.cell(row=row, column=column, value=converted)
+                        if data_type == "Text":
+                            cell.data_type = "s"
+                        elif data_type == "Date (YYYY-MM-DD)":
+                            cell.number_format = "yyyy-mm-dd"
+                        elif data_type == "Date/Time":
+                            cell.number_format = "yyyy-mm-dd hh:mm:ss"
+                    except (IllegalCharacterError, InvalidOperation, KeyError, ValueError):
+                        raise HealthInsightValueError(field, row) from None
+            workbook.save(path)
+        finally:
+            workbook.close()
+
+    def _write_legacy(self, output: pd.DataFrame, path: Path):
+        out = self.template.reindex(self.template.index.union(output.index))
+        for col in output.columns:
+            out[col] = output[col]
+        out.insert(0, "cc", out.pop("cc"))
+        out.sort_values(by="VisitNumber").to_excel(path, engine="openpyxl")
 
     def get_data(
         self,
@@ -218,10 +331,6 @@ class Fetcher:
         output_dir: Path = Path("outputs"),
     ) -> str:
         output = self.main(cc, start_date.toPython(), end_date.toPython() if end_date is not None else None)
-        out = self.template.reindex(self.template.index.union(output.index))
-        for col in output.columns:
-            out[col] = output[col]
-        out.insert(0, "cc", out.pop("cc"))
         name = re.sub(r"[^\u0E00-\u0E7Fa-zA-Z'. ]", "_", cc)
         dates = start_date.toString("yyyy-MM-dd")
         if end_date is not None:
@@ -233,7 +342,10 @@ class Fetcher:
         with NamedTemporaryFile(dir=output_dir, suffix=".xlsx", delete=False) as file:
             temporary_path = Path(file.name)
         try:
-            out.sort_values(by="VisitNumber").to_excel(temporary_path, engine="openpyxl")
+            if self._healthinsight_template is not None:
+                self._write_healthinsight(output, temporary_path)
+            else:
+                self._write_legacy(output, temporary_path)
             temporary_path.replace(output_dir / filename)
         finally:
             temporary_path.unlink(missing_ok=True)

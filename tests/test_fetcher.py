@@ -1,13 +1,17 @@
 import unittest
+from datetime import date, datetime
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import pandas as pd
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
 from PySide6.QtCore import QDate
 from sqlalchemy import create_engine
 
-from modules.fetcher import Fetcher, NoMatchesError
+from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError
 
 
 class SQLiteFetcher(Fetcher):
@@ -131,3 +135,112 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(fetcher.engine.url.username, "sample@example")
         self.assertEqual(fetcher.engine.url.password, "A@b:/#")
         self.assertEqual(fetcher.engine.url.port, 3306)
+
+
+class HealthInsightExportTests(unittest.TestCase):
+    headers = {
+        "Index": "Number",
+        "Name": "Text",
+        "BirthDate": "Date (YYYY-MM-DD)",
+        "Gender": "Number",
+        "HospitalNumber": "Text",
+        "CitizenId": "Text",
+        "VisitNumber": "Text",
+        "VisitDate": "Date/Time",
+        "PE-Weight": "Number",
+        "Lipid-LDL": "Number",
+        "HX-Allergy": "Text",
+        "Image-ChestXray": "Text",
+        "Department": "Text",
+    }
+
+    def setUp(self):
+        self.fetcher = SQLiteFetcher()
+        self.addCleanup(self.fetcher.close)
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.output_dir = Path(temp.name) / "outputs"
+        self.start = QDate(2026, 11, 19)
+        self.source = pd.DataFrame([
+            {"Name": "=1+1", "BirthDate": date(2000, 1, 2), "Gender": 1.0, "HospitalNumber": "0001",
+             "CitizenId": "0000000000001", "VisitNumber": "0002", "VisitDate": datetime(2026, 11, 19, 8, 15),
+             "PE-Weight": 64.25, "Lipid-LDL": "95.5", "HX-Allergy": "#N/A", "cc": "Example"},
+            {"Name": "ผู้ทดสอบ", "BirthDate": date(2001, 3, 4), "Gender": "2", "HospitalNumber": "0002",
+             "CitizenId": "0000000000002", "VisitNumber": "0001", "VisitDate": date(2026, 11, 19),
+             "PE-Weight": None, "Lipid-LDL": "", "Image-ChestXray": "+ synthetic finding", "cc": "Example"},
+        ])
+
+    def template(self, *, data_row=None):
+        book = Workbook()
+        book.active.title = "Data"
+        book.active.append(list(self.headers))
+        if data_row is not None:
+            book.active.append(data_row)
+        book.active["A1"].font = Font(bold=True)
+        dictionary = book.create_sheet("Data Dictionary")
+        dictionary.append(["Column Name", "Description", "Unit", "Data Type", "Example"])
+        for name, data_type in self.headers.items():
+            dictionary.append([name, f"Definition of {name}", None, data_type, "Example"])
+        dictionary["B2"].font = Font(italic=True)
+        stream = BytesIO()
+        book.save(stream)
+        book.close()
+        return stream.getvalue()
+
+    def export(self):
+        with patch.object(self.fetcher, "main", return_value=self.source):
+            name = self.fetcher.get_data("Example", self.start, output_dir=self.output_dir)
+        return self.output_dir / name
+
+    def test_writes_only_declared_fields_using_excel_types_and_preserves_dictionary(self):
+        template = self.template()
+        self.fetcher.change_template(template)
+        with BytesIO(template) as stream:
+            original = load_workbook(stream)
+        self.addCleanup(original.close)
+        exported = load_workbook(self.export())
+        self.addCleanup(exported.close)
+        data = exported["Data"]
+        self.assertEqual(exported.sheetnames, ["Data", "Data Dictionary"])
+        self.assertEqual([cell.value for cell in data[1]], list(self.headers))
+        self.assertEqual(data.max_row, 3)
+        self.assertEqual([cell.value for cell in data["A"][1:]], [1, 2])
+        self.assertEqual([cell.value for cell in data["D"][1:]], [1, 0])
+        self.assertEqual([cell.value for cell in data["G"][1:]], ["0001", "0002"])
+        self.assertEqual(data["E3"].value, "0001")
+        self.assertEqual(data["F3"].value, "0000000000001")
+        self.assertEqual(data["B3"].value, "=1+1")
+        self.assertEqual(data["K3"].value, "#N/A")
+        self.assertEqual(data["L2"].value, "+ synthetic finding")
+        self.assertTrue(all(data[cell].data_type == "s" for cell in ("B3", "E3", "F3", "G3", "K3", "L2")))
+        self.assertEqual(data["C3"].value, datetime(2000, 1, 2))
+        self.assertEqual(data["H2"].value, datetime(2026, 11, 19))
+        self.assertEqual(data["H3"].value, datetime(2026, 11, 19, 8, 15))
+        self.assertTrue(data["C3"].is_date and data["H2"].is_date and data["H3"].is_date)
+        self.assertEqual(data["I3"].value, 64.25)
+        self.assertEqual(data["J3"].value, 95.5)
+        self.assertTrue(all(data[cell].data_type == "n" for cell in ("A2", "D2", "I3", "J3")))
+        self.assertIsNone(data["I2"].value)
+        self.assertIsNone(data["M2"].value)
+        self.assertTrue(data["A1"].font.bold)
+        self.assertEqual(list(exported["Data Dictionary"].values), list(original["Data Dictionary"].values))
+        self.assertTrue(exported["Data Dictionary"]["B2"].font.italic)
+
+    def test_unknown_gender_and_qualified_number_fail_without_disclosing_values(self):
+        self.fetcher.change_template(self.template())
+        workbook = self.export()
+        previous = workbook.read_bytes()
+        for field, invalid in (("Gender", "9"), ("Lipid-LDL", "<95")):
+            invalid_source = self.source.copy()
+            invalid_source.at[0, field] = invalid
+            with self.subTest(field=field), patch.object(self, "source", invalid_source):
+                with self.assertRaises(HealthInsightValueError) as raised:
+                    self.export()
+                self.assertEqual((raised.exception.field, raised.exception.row), (field, 3))
+                self.assertNotIn(invalid, str(raised.exception))
+                self.assertEqual(workbook.read_bytes(), previous)
+                self.assertEqual(list(self.output_dir.iterdir()), [workbook])
+
+    def test_template_must_be_blank_below_its_headers(self):
+        with self.assertRaisesRegex(ValueError, "must be blank"):
+            self.fetcher.change_template(self.template(data_row=[1, "Previous row"]))
