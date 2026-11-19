@@ -142,6 +142,6 @@ class TemplateDownloadTests(unittest.TestCase):
             with self.subTest(url=response.url, status=response.status, length=len(response.getbuffer())):
                 with patch("modules.healthinsight_template.build_opener") as build_opener:
                     build_opener.return_value.open.return_value = response
-                    with patch("modules.healthinsight_template._MAX_BYTES", 256):
+                    with patch("modules.healthinsight_template.MAX_TEMPLATE_BYTES", 256):
                         with self.assertRaises(error):
                             download_template()

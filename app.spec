@@ -3,7 +3,7 @@ from pathlib import Path
 root = Path(SPECPATH)
 templates = [
     (str(root / "templates" / name), "templates")
-    for name in ("OMCheckupTemplate.xlsx", "OMCheckupTemplate_old.xlsx")
+    for name in ("HealthInsight.xlsx", "OMCheckupTemplate.xlsx", "OMCheckupTemplate_old.xlsx")
 ]
 
 

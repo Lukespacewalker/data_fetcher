@@ -1,4 +1,5 @@
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QEvent, QLocale, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot
@@ -25,7 +26,21 @@ from PySide6.QtWidgets import (
 )
 
 from modules.appearance import app_icon, apply_appearance, interface_icon
+from modules.healthinsight_template import (
+    MAX_TEMPLATE_BYTES,
+    TEMPLATE_NAME,
+    TemplateError,
+    download_template,
+    install_template,
+    read_template,
+)
 from modules.settings import ConnectionSettings
+from modules.windows_backdrop import (
+    apply_mica,
+    caption_height,
+    handle_window_message,
+    install_window_chrome,
+)
 
 
 def label(text: str, role: str = "") -> QLabel:
@@ -104,6 +119,140 @@ def scroll_page(page: QWidget) -> QScrollArea:
     return area
 
 
+class TemplateCheck(QThread):
+    result = None
+
+    def run(self):
+        try:
+            self.result = download_template()
+        except (OSError, TemplateError):
+            self.result = None
+
+
+class TemplateControls(QFrame):
+    installed = Signal(object)
+
+    def __init__(self, install_path: Path, initial_reference: Path | None):
+        super().__init__()
+        self.setProperty("card", True)
+        self.install_path = install_path
+        self.reference_path = install_path.parent / ".healthinsight" / "reference.xlsx"
+        self._selected = None
+        self._reference = None
+        self._downloaded = None
+        self._checked_at = None
+        self._check = None
+        for candidate in (self.reference_path, initial_reference):
+            if candidate is not None:
+                try:
+                    self._reference = read_template(candidate)
+                    break
+                except (OSError, TemplateError):
+                    continue
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(10)
+        layout.addWidget(label("เทมเพลต HealthInsight", "section"))
+        self.selected_file = label("", "muted")
+        self.selected_file.setWordWrap(True)
+        layout.addWidget(self.selected_file)
+        self.notice = label("", "status")
+        self.notice.setWordWrap(True)
+        layout.addWidget(self.notice)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.check_button = button("ตรวจสอบกับ HealthInsight")
+        self.check_button.clicked.connect(self.start_check)
+        buttons.addWidget(self.check_button)
+        self.install_button = button("ใช้เทมเพลตล่าสุด", "primary")
+        self.install_button.clicked.connect(self.install_latest)
+        self.install_button.setEnabled(False)
+        buttons.addWidget(self.install_button)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+
+    def validate_selection(self, path: Path) -> bytes:
+        if self._reference is None:
+            raise TemplateError("ตรวจสอบเทมเพลตกับ HealthInsight ที่หน้าตั้งค่าก่อนส่งออก")
+        with path.open("rb") as file:
+            content = file.read(MAX_TEMPLATE_BYTES + 1)
+        if read_template(content) != self._reference:
+            raise TemplateError("ไฟล์นี้ต่างจากเทมเพลตอ้างอิง ให้ใช้เทมเพลตล่าสุดจากหน้าตั้งค่า")
+        return content
+
+    def select_template(self, path: Path | None):
+        self._selected = path
+        self.selected_file.setText(f"ไฟล์ที่เลือก · {path.name}" if path else "ยังไม่มีเทมเพลต")
+        if not self.is_checking():
+            self.show_assessment()
+
+    def show_assessment(self):
+        if self._selected is None or self._reference is None:
+            set_status(self.notice, "warning", "ตรวจสอบกับ HealthInsight เพื่อให้ได้เทมเพลตล่าสุด")
+        else:
+            try:
+                self.validate_selection(self._selected)
+            except (OSError, TemplateError):
+                set_status(self.notice, "warning", "ไฟล์ที่เลือกต่างจากเทมเพลตอ้างอิงของ HealthInsight")
+            else:
+                message = (
+                    f"ตรงกับ HealthInsight ที่ตรวจเมื่อ {self._checked_at}"
+                    if self._checked_at
+                    else "ตรงกับเทมเพลต HealthInsight ที่ติดตั้งไว้"
+                )
+                set_status(self.notice, "success", message)
+
+    def is_checking(self) -> bool:
+        return self._check is not None
+
+    @Slot()
+    def start_check(self):
+        if self.is_checking():
+            return
+        self._downloaded = None
+        self.check_button.setEnabled(False)
+        self.install_button.setEnabled(False)
+        set_status(self.notice, "working", "กำลังตรวจสอบเทมเพลตจาก HealthInsight…")
+        self._check = TemplateCheck(self)
+        self._check.finished.connect(self.finish_check)
+        self._check.start()
+
+    @Slot()
+    def finish_check(self):
+        check = self._check
+        check.wait()
+        self._check = None
+        check.deleteLater()
+        self.check_button.setEnabled(True)
+        if check.result is None:
+            set_status(self.notice, "error", "ตรวจสอบรุ่นล่าสุดไม่ได้ กรุณาลองเชื่อมต่อ HealthInsight อีกครั้ง")
+            return
+        self._downloaded, self._reference = check.result
+        self._checked_at = datetime.now().strftime("%d/%m/%Y %H:%M")
+        self.install_button.setEnabled(True)
+        self.show_assessment()
+        try:
+            install_template(self.reference_path, self._downloaded)
+        except (OSError, TemplateError):
+            self.notice.setToolTip("บันทึกเทมเพลตอ้างอิงสำหรับการเปิดครั้งถัดไปไม่ได้")
+        else:
+            self.notice.setToolTip("")
+
+    @Slot()
+    def install_latest(self):
+        if self._downloaded is None:
+            return
+        try:
+            install_template(self.install_path, self._downloaded)
+        except (OSError, TemplateError):
+            set_status(self.notice, "error", "บันทึกเทมเพลตไม่ได้ กรุณาตรวจสอบสิทธิ์ของโฟลเดอร์ templates")
+        else:
+            self.installed.emit(self.install_path)
+            set_status(self.notice, "success", "ใช้เทมเพลตล่าสุดจาก HealthInsight แล้ว")
+
+
 class ExportJob(QObject):
     completed = Signal(str, str)
 
@@ -128,7 +277,7 @@ class ExportJob(QObject):
     def export(self) -> tuple[str, str]:
         from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-        from modules.fetcher import Fetcher, NoMatchesError
+        from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError
 
         settings = self.settings
         fetcher = None
@@ -143,6 +292,8 @@ class ExportJob(QObject):
             name = fetcher.get_data(self.complaint, self.start, self.end, output_dir=self.output_dir)
         except NoMatchesError:
             return "warning", "ลองปรับอาการสำคัญหรือช่วงวันที่แล้วค้นหาอีกครั้ง"
+        except HealthInsightValueError as error:
+            return "error", f"ข้อมูลแถว {error.row} ในคอลัมน์ {error.field} ไม่ตรงกับชนิดข้อมูลของ HealthInsight"
         except DBAPIError as error:
             if getattr(error.orig, "errno", None) in {1044, 1045, 1049, 2002, 2003, 2005, 2006, 2013, 2055}:
                 return "error", "เชื่อมต่อ MySQL ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่าการเชื่อมต่อ"
@@ -159,7 +310,7 @@ class ExportJob(QObject):
 
 
 class ConnectionPage(QWidget):
-    def __init__(self, settings_path: Path):
+    def __init__(self, settings_path: Path, template_controls: TemplateControls):
         super().__init__()
         self.setObjectName("connectionPage")
         self.settings_path = settings_path
@@ -175,6 +326,7 @@ class ConnectionPage(QWidget):
         layout = page_layout(self, "ตั้งค่า", "ใช้บัญชีที่มีสิทธิ์อ่านฐานข้อมูล HosXP")
         panel, content = card()
         layout.addWidget(panel)
+        layout.addWidget(template_controls)
         layout.addStretch()
 
         content.addWidget(label("ตั้งค่า MySQL", "section"))
@@ -246,11 +398,15 @@ class ConnectionPage(QWidget):
 class ExportPage(QWidget):
     result_changed = Signal()
 
-    def __init__(self, connection: ConnectionPage, templates: list[Path], output_dir: Path):
+    def __init__(
+        self, connection: ConnectionPage, templates: list[Path], output_dir: Path,
+        template_controls: TemplateControls,
+    ):
         super().__init__()
         self.setObjectName("searchPage")
         self.connection = connection
         self.output_dir = output_dir
+        self.template_controls = template_controls
         self._thread = None
         self._job = None
         self._result_file = None
@@ -286,6 +442,9 @@ class ExportPage(QWidget):
         for path in templates:
             self.template.addItem(path.name, path)
         self.template.setEnabled(bool(templates))
+        self.template.currentIndexChanged.connect(self.template_changed)
+        self.template_controls.installed.connect(self.use_installed_template)
+        self.template_changed()
         form.addWidget(field("เทมเพลต Excel", self.template))
         form.addSpacing(2)
         self.search = button("ค้นหาและส่งออก Excel", "primary")
@@ -347,7 +506,7 @@ class ExportPage(QWidget):
         if templates:
             self.show_status("idle", "ยังไม่มีผลการค้นหา", "ไฟล์ Excel จะถูกบันทึกในโฟลเดอร์ outputs")
         else:
-            self.show_status("warning", "ไม่พบเทมเพลต", "เพิ่มไฟล์ .xlsx ในโฟลเดอร์ templates แล้วเปิดโปรแกรมใหม่")
+            self.show_status("warning", "ไม่พบเทมเพลต", "ตรวจสอบและใช้เทมเพลต HealthInsight ล่าสุดจากหน้าตั้งค่า")
         self.update_icons()
         self.refresh_search()
 
@@ -396,6 +555,24 @@ class ExportPage(QWidget):
         return self._thread is not None
 
     @Slot()
+    def template_changed(self):
+        self.template_controls.select_template(self.template.currentData())
+        if hasattr(self, "search"):
+            self.refresh_search()
+
+    @Slot(object)
+    def use_installed_template(self, path: Path):
+        index = self.template.findText(path.name)
+        if index == -1:
+            self.template.insertItem(0, path.name, path)
+            index = 0
+        else:
+            self.template.setItemData(index, path)
+        self.template.setEnabled(True)
+        self.template.setCurrentIndex(index)
+        self.template_changed()
+
+    @Slot()
     def refresh_search(self):
         self.search.setEnabled(
             not self.is_running() and bool(self.complaint.text().strip()) and self.template.currentIndex() >= 0
@@ -405,10 +582,24 @@ class ExportPage(QWidget):
     def start_export(self):
         if not self.search.isEnabled():
             return
+        if self.template_controls.is_checking():
+            self.show_status(
+                "warning", "กำลังตรวจสอบเทมเพลต",
+                "รอผลการตรวจสอบจาก HealthInsight ก่อนส่งออก",
+            )
+            return
         settings = self.connection.connection_settings()
         error = settings.validation_error()
         if error:
             self.show_status("error", "ตรวจสอบการเชื่อมต่อ", error + " ในหน้าตั้งค่า")
+            return
+        try:
+            template = self.template_controls.validate_selection(self.template.currentData())
+        except (OSError, TemplateError):
+            self.show_status(
+                "warning", "ตรวจสอบเทมเพลตก่อนส่งออก",
+                "เลือกเทมเพลตที่ตรงกับ HealthInsight หรือตรวจสอบรุ่นล่าสุดที่หน้าตั้งค่า",
+            )
             return
 
         self._result_file = None
@@ -418,7 +609,7 @@ class ExportPage(QWidget):
         self.show_status("working", "กำลังค้นหา", "ระบบกำลังอ่านข้อมูลจาก HosXP และเตรียมไฟล์ Excel")
         self._thread = QThread(self)
         self._job = ExportJob(
-            settings, self.template.currentData(), self.complaint.text(),
+            settings, template, self.complaint.text(),
             self.start_date.date(), self.end_date.date() if self.limit_dates.isChecked() else None,
             self.output_dir,
         )
@@ -468,21 +659,47 @@ class ExportPage(QWidget):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, settings_path: Path, templates: list[Path], output_dir: Path):
+    def __init__(
+        self, settings_path: Path, templates: list[Path], output_dir: Path,
+        initial_reference: Path | None = None,
+    ):
         super().__init__()
         self.setWindowTitle("Data Fetcher · HosXP")
         self.setMinimumSize(590, 430)
+        self._extended_caption = False
         available = self.screen().availableGeometry()
         self.resize(min(960, available.width() - 32), min(663, available.height() - 50))
 
         workspace = QWidget()
         workspace.setObjectName("workspace")
-        layout = QVBoxLayout(workspace)
-        layout.setContentsMargins(22, 10, 22, 12)
+        shell = QVBoxLayout(workspace)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
         self.setCentralWidget(workspace)
 
-        self.connection_page = ConnectionPage(settings_path)
-        self.export_page = ExportPage(self.connection_page, templates, output_dir)
+        self.caption_row = QFrame()
+        self.caption_row.setObjectName("captionRow")
+        caption = QHBoxLayout(self.caption_row)
+        caption.setContentsMargins(22, 0, 156, 0)
+        caption.setSpacing(8)
+        self.caption_icon = QLabel()
+        self.caption_icon.setFixedSize(20, 20)
+        caption.addWidget(self.caption_icon)
+        caption.addWidget(label("Data Fetcher", "caption"))
+        caption.addStretch()
+        self.caption_row.hide()
+        shell.addWidget(self.caption_row)
+
+        layout = QVBoxLayout()
+        layout.setContentsMargins(22, 10, 22, 12)
+        shell.addLayout(layout, 1)
+
+        reference = initial_reference or next(
+            (path for path in templates if path.name.casefold() == TEMPLATE_NAME.casefold()), None
+        )
+        self.template_controls = TemplateControls(output_dir.parent / "templates" / TEMPLATE_NAME, reference)
+        self.connection_page = ConnectionPage(settings_path, self.template_controls)
+        self.export_page = ExportPage(self.connection_page, templates, output_dir, self.template_controls)
         self.export_view = scroll_page(self.export_page)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("workspaceTabs")
@@ -502,6 +719,29 @@ class MainWindow(QMainWindow):
         self.tabs.setTabIcon(0, interface_icon("export", ink))
         self.tabs.setTabIcon(1, interface_icon("connection", ink))
 
+    def enable_windows_chrome(self, dark: bool):
+        if not install_window_chrome(self, dark):
+            return
+        self._extended_caption = True
+        self.caption_row.show()
+        self.refresh_caption()
+        available_height = self.screen().availableGeometry().height()
+        self.resize(self.width(), min(self.height() + self.caption_row.height(), available_height - 50))
+        self.windowHandle().screenChanged.connect(self.refresh_caption)
+
+    @Slot()
+    def refresh_caption(self):
+        height = caption_height(self)
+        self.caption_row.setFixedHeight(height)
+        self.caption_icon.setPixmap(self.windowIcon().pixmap(QSize(20, 20), self.devicePixelRatioF()))
+        self.setMinimumHeight(430 + height)
+
+    def nativeEvent(self, event_type, message):
+        handled, result = handle_window_message(self, event_type, message)
+        if handled:
+            return True, result
+        return super().nativeEvent(event_type, message)
+
     def changeEvent(self, event: QEvent):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange) and hasattr(self, "tabs"):
@@ -510,7 +750,8 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event: QResizeEvent):
         super().resizeEvent(event)
         if hasattr(self, "export_page"):
-            self.export_page.set_short_layout(event.size().height() < 505)
+            caption = self.caption_row.height() if self._extended_caption else 0
+            self.export_page.set_short_layout(event.size().height() - caption < 505)
 
     @Slot()
     def schedule_result_reveal(self):
@@ -526,6 +767,9 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentIndex(0)
             if self.export_page.status_title.property("state") == "working":
                 self.export_page.show_status("working", "กำลังค้นหา", "กรุณารอให้การส่งออกเสร็จก่อนปิดโปรแกรม")
+        elif self.template_controls.is_checking():
+            event.ignore()
+            self.tabs.setCurrentIndex(1)
         else:
             super().closeEvent(event)
 
@@ -536,7 +780,9 @@ def find_templates(app_dir: Path, resource_dir: Path) -> list[Path]:
         for path in (directory / "templates").glob("*.xlsx"):
             if path.is_file() and not path.name.startswith("~$"):
                 templates.setdefault(path.name.casefold(), path)
-    return sorted(templates.values(), key=lambda path: path.name.casefold())
+    return sorted(
+        templates.values(), key=lambda path: (path.name.casefold() != TEMPLATE_NAME.casefold(), path.name.casefold())
+    )
 
 
 def main() -> int:
@@ -545,16 +791,25 @@ def main() -> int:
     app.setWindowIcon(app_icon())
     hints = app.styleHints()
 
-    def set_color_scheme(scheme):
-        apply_appearance(app, scheme == Qt.ColorScheme.Dark)
-
-    set_color_scheme(hints.colorScheme())
-    hints.colorSchemeChanged.connect(set_color_scheme)
+    dark = hints.colorScheme() == Qt.ColorScheme.Dark
+    apply_appearance(app, dark)
     resource_dir = Path(__file__).resolve().parent
     frozen = getattr(sys, "frozen", False)
     app_dir = Path(sys.executable).resolve().parent if frozen else resource_dir
     settings_path = app_dir / ("config.json" if frozen else "config.local.json")
-    window = MainWindow(settings_path, find_templates(app_dir, resource_dir), app_dir / "outputs")
+    window = MainWindow(
+        settings_path, find_templates(app_dir, resource_dir), app_dir / "outputs",
+        resource_dir / "templates" / TEMPLATE_NAME,
+    )
+    window.enable_windows_chrome(dark)
+
+    def set_color_scheme(scheme):
+        dark = scheme == Qt.ColorScheme.Dark
+        apply_appearance(app, dark)
+        if window._extended_caption:
+            apply_mica(window, dark)
+
+    hints.colorSchemeChanged.connect(set_color_scheme)
     window.show()
     return app.exec()
 

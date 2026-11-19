@@ -14,11 +14,11 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 TEMPLATE_NAME = "HealthInsight.xlsx"
 TEMPLATE_URL = "https://checkup.doctortons.com/api/Excel/import-template"
+MAX_TEMPLATE_BYTES = 2 * 1024 * 1024
 
 _CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _SHEETS = ("Data", "Data Dictionary")
 _DICTIONARY_HEADER = ("Column Name", "Description", "Unit", "Data Type", "Example")
-_MAX_BYTES = 2 * 1024 * 1024
 _MAX_EXPANDED_BYTES = 16 * 1024 * 1024
 _MAX_COLUMNS = 1024
 _MAX_ROWS = _MAX_COLUMNS + 1
@@ -92,10 +92,10 @@ def read_template(source: Path | bytes) -> TemplateSchema:
     """Compare logical import data independently of Excel metadata and styling."""
     if isinstance(source, Path):
         with source.open("rb") as file:
-            content = file.read(_MAX_BYTES + 1)
+            content = file.read(MAX_TEMPLATE_BYTES + 1)
     else:
         content = source
-    if not content or len(content) > _MAX_BYTES:
+    if not content or len(content) > MAX_TEMPLATE_BYTES:
         raise TemplateError("The workbook is empty or larger than supported")
     try:
         return _read_schema(content)
@@ -124,10 +124,10 @@ def download_template() -> tuple[bytes, TemplateSchema]:
             if response.headers.get_content_type() not in (_CONTENT_TYPE, "application/octet-stream"):
                 raise TemplateError("HealthInsight did not return an Excel workbook")
             content = bytearray()
-            while len(content) <= _MAX_BYTES:
+            while len(content) <= MAX_TEMPLATE_BYTES:
                 if monotonic() >= deadline:
                     raise TimeoutError("Timed out reading the HealthInsight template")
-                chunk = response.read1(min(64 * 1024, _MAX_BYTES + 1 - len(content)))
+                chunk = response.read1(min(64 * 1024, MAX_TEMPLATE_BYTES + 1 - len(content)))
                 if not chunk:
                     break
                 content.extend(chunk)

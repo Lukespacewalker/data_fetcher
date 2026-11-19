@@ -2,13 +2,16 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QDeadlineTimer, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QTabWidget
 
 from app import MainWindow
 from modules.appearance import apply_appearance
+from modules.healthinsight_template import TEMPLATE_NAME, read_template
+from test_healthinsight_template import DICTIONARY, make_template
 
 
 class NavigationTests(unittest.TestCase):
@@ -23,6 +26,7 @@ class NavigationTests(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name)
+        self.path = path
         self.window = MainWindow(path / "config.json", [path / "test.xlsx"], path / "outputs")
         self.addCleanup(self.window.close)
         self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -64,3 +68,32 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(pane.horizontalScrollBar().maximum(), 0)
         bottom = page.open_file.mapTo(pane.viewport(), QPoint(0, page.open_file.height())).y()
         self.assertLessEqual(bottom, pane.viewport().height())
+
+    def test_healthinsight_check_blocks_stale_selection_and_installs_verified_file(self):
+        selected = self.path / "test.xlsx"
+        old = make_template()
+        selected.write_bytes(old)
+        latest = make_template(tuple(reversed(DICTIONARY)))
+        page = self.window.export_page
+        controls = self.window.template_controls
+        for name, value in (("address", "127.0.0.1"), ("username", "reader"), ("database", "test")):
+            getattr(self.window.connection_page, name).setText(value)
+        page.complaint.setText("sample")
+
+        with patch("app.download_template", return_value=(latest, read_template(latest))):
+            controls.start_check()
+            deadline = QDeadlineTimer(4000)
+            while controls.is_checking() and not deadline.hasExpired():
+                QTest.qWait(10)
+        self.assertFalse(controls.is_checking())
+        self.assertEqual(controls.notice.property("state"), "warning")
+        self.assertEqual(selected.read_bytes(), old)
+        self.assertEqual(controls.reference_path.read_bytes(), latest)
+        page.start_export()
+        self.assertFalse(page.is_running())
+        self.assertEqual(page.status_title.property("state"), "warning")
+
+        controls.install_latest()
+        self.assertEqual(page.template.currentText(), TEMPLATE_NAME)
+        self.assertEqual(controls.install_path.read_bytes(), latest)
+        self.assertEqual(controls.validate_selection(controls.install_path), latest)
