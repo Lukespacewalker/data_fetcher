@@ -112,25 +112,6 @@ class Fetcher:
             self.getkey()
             self.has_gotten_key = True
 
-        missing_xray_hns = main_df.loc[main_df["report_text"].isna(), "hn"].unique().tolist()
-        if missing_xray_hns:
-            xray_df = self.call_database(f'''
-                    SELECT OPD.hn,XR.report_text FROM opdscreen OPD
-                    LEFT JOIN xray_report XR ON XR.vn = OPD.vn
-                    WHERE OPD.hn IN :hns AND OPD.vstdate >= :start_date {end_date_clause}
-                        AND (XR.report_text LIKE '%CXR%' OR XR.report_text LIKE '%CHEST%')
-            ''', {
-                **date_params,
-                "start_date": (start_date - timedelta(days=3)).isoformat(),
-                "hns": missing_xray_hns,
-            }, expanding="hns")
-            if not xray_df.empty:
-                main_df = main_df.groupby("hn", as_index=False).first()
-                xray_by_hn = xray_df.groupby("hn")["report_text"].first()
-                main_df["report_text"] = (
-                    main_df["report_text"].astype("string").fillna(main_df["hn"].map(xray_by_hn))
-                )
-
         lab_df = self.call_database('''
             SELECT OPD.vn,LO.lab_items_code,LO.lab_items_name_ref,LO.lab_order_result FROM opdscreen OPD
                 LEFT JOIN lab_head LH ON LH.vn = OPD.vn
@@ -167,6 +148,24 @@ class Fetcher:
             main_df = main_df.merge(lab_df, on="vn", how="left")
 
         main_df = main_df.groupby("hn", as_index=False).first()
+
+        missing_xray_hns = main_df.loc[main_df["report_text"].isna(), "hn"].tolist()
+        if missing_xray_hns:
+            xray_df = self.call_database(f'''
+                    SELECT OPD.hn,XR.report_text FROM opdscreen OPD
+                    LEFT JOIN xray_report XR ON XR.vn = OPD.vn
+                    WHERE OPD.hn IN :hns AND OPD.vstdate >= :start_date {end_date_clause}
+                        AND (XR.report_text LIKE '%CXR%' OR XR.report_text LIKE '%CHEST%')
+            ''', {
+                **date_params,
+                "start_date": (start_date - timedelta(days=3)).isoformat(),
+                "hns": missing_xray_hns,
+            }, expanding="hns")
+            if not xray_df.empty:
+                xray_by_hn = xray_df.groupby("hn")["report_text"].first()
+                main_df["report_text"] = (
+                    main_df["report_text"].astype("string").fillna(main_df["hn"].map(xray_by_hn))
+                )
 
         main_df = main_df.rename(columns={
             "pname": "Title",

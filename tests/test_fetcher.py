@@ -87,6 +87,24 @@ class ExportTests(unittest.TestCase):
         result = pd.read_excel(self.output_dir / filename)
         self.assertEqual(result["VisitNumber"].tolist(), ["V-003"])
 
+    def test_xray_fallback_preserves_labs_from_alternate_matching_visit(self):
+        with self.fetcher.engine.begin() as conn:
+            conn.connection.driver_connection.executescript("""
+                UPDATE opdscreen SET cc = 'different reason' WHERE vn = 'V-000';
+                INSERT INTO opdscreen (hn, vn, vstdate, bw, cc)
+                    VALUES ('00A2', 'V-004', '2026-11-20', 60, 'sample''s visit');
+                INSERT INTO lab_head VALUES ('V-004', 2);
+                INSERT INTO lab_order VALUES (2, 981, 'Hemoglobin', '12.5');
+                INSERT INTO xray_report VALUES ('V-004', 'Current report');
+            """)
+
+        filename = self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
+        result = pd.read_excel(self.output_dir / filename, dtype=str).set_index("HospitalNumber")
+        self.assertEqual(result.loc["00A1", "Image-ChestXray"], "CXR clear")
+        self.assertEqual(result.loc["00A2", "VisitNumber"], "V-001")
+        self.assertEqual(result.loc["00A2", "CBC-Hb"], "12.5")
+        self.assertEqual(result.loc["00A2", "Image-ChestXray"], "Current report")
+
     def test_no_results_does_not_create_output(self):
         with self.assertRaises(NoMatchesError):
             self.fetcher.get_data("absent", self.start, self.end, output_dir=self.output_dir)
