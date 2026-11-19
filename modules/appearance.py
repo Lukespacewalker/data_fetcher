@@ -1,4 +1,4 @@
-"""Windows 11 appearance for the Qt Widgets application."""
+"""Fluent-inspired Windows appearance for the Qt Widgets application."""
 
 from string import Template
 
@@ -12,26 +12,27 @@ from icons import styledark_rc, stylelight_rc  # Register the existing Qt contro
 LIGHT = {
     "arrow": ":/newPrefix/img light/ComboBox.png",
     "disabled_arrow": ":/newPrefix/img light/ComboBoxDisabled.png",
-    "workspace": "#F4F6F2",
+    "workspace": "#EFF5F4",
+    "workspace_tint": "#E8F3F0",
     "surface": "#FFFFFF",
-    "field": "#FBFDFB",
-    "text": "#192D29",
-    "muted": "#516662",
-    "border": "#D6E2DD",
-    "control_border": "#98ADA6",
-    "hover": "#EDF4F0",
-    "pressed": "#DFEBE5",
-    "disabled": "#80908B",
-    "primary": "#09685A",
-    "primary_hover": "#07594D",
-    "primary_pressed": "#064A40",
+    "field": "#FDFEFE",
+    "text": "#172724",
+    "muted": "#475E58",
+    "border": "#CBDAD6",
+    "control_border": "#8C9F9A",
+    "hover": "#EAF2F0",
+    "pressed": "#DBE9E5",
+    "disabled": "#687C76",
+    "primary": "#086454",
+    "primary_hover": "#075649",
+    "primary_pressed": "#064A3E",
     "on_primary": "#FFFFFF",
-    "focus": "#167B69",
+    "focus": "#087765",
     "focus_primary": "#052C23",
-    "tab_selected": "#DFEEE7",
-    "tab_text": "#164D40",
-    "status_panel": "#F7FAF7",
-    "success": "#146641",
+    "nav_selected": "#D9EAE5",
+    "nav_text": "#14473E",
+    "status_panel": "#FAFDFC",
+    "success": "#176443",
     "warning": "#805011",
     "error": "#A62D3C",
 }
@@ -39,25 +40,26 @@ LIGHT = {
 DARK = {
     "arrow": ":/ComboBox/img dark/ComboBox.png",
     "disabled_arrow": ":/ComboBox/img dark/ComboBoxDisabled.png",
-    "workspace": "#121A18",
-    "surface": "#1C2825",
-    "field": "#16211E",
-    "text": "#EBF4F0",
-    "muted": "#B0C3BB",
-    "border": "#344743",
-    "control_border": "#5A746A",
-    "hover": "#253A32",
-    "pressed": "#30483F",
-    "disabled": "#80958B",
-    "primary": "#75DCC1",
-    "primary_hover": "#96E9D4",
-    "primary_pressed": "#5CC5A9",
+    "workspace": "#171F1E",
+    "workspace_tint": "#1A2724",
+    "surface": "#222E2B",
+    "field": "#172320",
+    "text": "#EEF6F3",
+    "muted": "#B2C6BF",
+    "border": "#385049",
+    "control_border": "#688078",
+    "hover": "#293E37",
+    "pressed": "#324A42",
+    "disabled": "#95ABA2",
+    "primary": "#83DFC6",
+    "primary_hover": "#A2ECD8",
+    "primary_pressed": "#68C9AE",
     "on_primary": "#092D24",
     "focus": "#88E7CE",
     "focus_primary": "#F0FFF8",
-    "tab_selected": "#29473D",
-    "tab_text": "#ACF1DB",
-    "status_panel": "#1A2421",
+    "nav_selected": "#2B4840",
+    "nav_text": "#BAF2E3",
+    "status_panel": "#222E2B",
     "success": "#8ADEB0",
     "warning": "#F2CC8B",
     "error": "#FFADB5",
@@ -66,46 +68,34 @@ DARK = {
 
 STYLESHEET = Template("""
 QWidget#workspace {
-    background: $workspace;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                stop:0 $workspace, stop:1 $workspace_tint);
 }
 
-QScrollArea {
+QStackedWidget, QWidget#searchPage, QWidget#connectionPage,
+QScrollArea QWidget#qt_scrollarea_viewport {
     background: transparent;
-    border: 0;
-}
-
-QFrame#hero {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0.7,
-                                stop:0 #092F29, stop:0.63 #0D4137, stop:1 #125547);
-    border: 1px solid #276455;
-    border-radius: 16px;
-}
-
-QLabel#heroTitle {
-    color: #F5FFF9;
-    font-size: 25pt;
-    font-weight: 650;
-}
-
-QLabel#heroSubtitle {
-    color: #C0DCD4;
-    font-size: 10.5pt;
 }
 
 QTabWidget#workspaceTabs::pane {
     border: 0;
-    margin-top: 14px;
+}
+
+QTabWidget#workspaceTabs::tab-bar {
+    alignment: left;
 }
 
 QTabBar::tab {
-    color: $muted;
     background: transparent;
+    color: $text;
     border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 6px 16px;
-    margin-right: 6px;
-    min-height: 24px;
-    font-weight: 600;
+    border-bottom: 3px solid transparent;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    min-height: 22px;
+    margin-right: 5px;
+    padding: 5px 13px;
+    font-weight: 500;
 }
 
 QTabBar::tab:hover {
@@ -113,29 +103,45 @@ QTabBar::tab:hover {
 }
 
 QTabBar::tab:selected {
-    color: $tab_text;
-    background: $tab_selected;
+    background: $nav_selected;
+    border-bottom-color: $primary;
+    color: $nav_text;
+    font-weight: 600;
 }
 
 QTabBar::tab:focus {
     border-color: $focus;
 }
 
+QTabBar::tab:selected:focus {
+    border-bottom-color: $primary;
+}
+
+QScrollArea {
+    background: transparent;
+    border: 0;
+}
+
 QFrame[card="true"] {
     background: $surface;
     border: 1px solid $border;
-    border-radius: 14px;
+    border-radius: 9px;
 }
 
 QFrame#statusPanel {
     background: $status_panel;
     border: 1px solid $border;
-    border-radius: 12px;
+    border-radius: 9px;
 }
 
 QLabel {
     background: transparent;
     color: $text;
+}
+
+QLabel[role="pageTitle"] {
+    font-size: 22pt;
+    font-weight: 650;
 }
 
 QLabel[role="section"] {
@@ -156,7 +162,7 @@ QLabel[role="status"] {
 }
 
 QLabel[role="status"][state="idle"] { color: $muted; }
-QLabel[role="status"][state="working"] { color: $tab_text; }
+QLabel[role="status"][state="working"] { color: $nav_text; }
 QLabel[role="status"][state="success"] { color: $success; }
 QLabel[role="status"][state="warning"] { color: $warning; }
 QLabel[role="status"][state="error"] { color: $error; }
@@ -165,11 +171,15 @@ QLineEdit, QDateEdit, QComboBox {
     background: $field;
     color: $text;
     border: 1px solid $control_border;
-    border-radius: 8px;
+    border-radius: 6px;
     min-height: 22px;
-    padding: 7px 10px;
+    padding: 6px 10px;
     selection-background-color: $primary;
     selection-color: $on_primary;
+}
+
+QLineEdit:hover, QDateEdit:hover, QComboBox:hover {
+    border-bottom-color: $muted;
 }
 
 QLineEdit:focus, QDateEdit:focus, QComboBox:focus {
@@ -232,12 +242,12 @@ QCheckBox:disabled {
 }
 
 QPushButton {
-    min-height: 23px;
+    min-height: 22px;
     background: $surface;
     color: $text;
-    border: 2px solid $border;
-    border-radius: 8px;
-    padding: 7px 14px;
+    border: 1px solid $control_border;
+    border-radius: 6px;
+    padding: 7px 13px;
     font-weight: 600;
 }
 
@@ -323,6 +333,121 @@ def apply_appearance(app: QApplication, dark: bool) -> None:
 
     app.setPalette(palette)
     app.setStyleSheet(STYLESHEET.substitute(colors))
+
+
+def interface_icon(name: str, color: QColor) -> QIcon:
+    """Draw the app's small line icons at desktop and high-DPI sizes."""
+    path = QPainterPath()
+    match name:
+        case "export":
+            path.moveTo(13, 3.5)
+            path.lineTo(6.5, 3.5)
+            path.quadTo(5, 3.5, 5, 5)
+            path.lineTo(5, 19)
+            path.quadTo(5, 20.5, 6.5, 20.5)
+            path.lineTo(17.5, 20.5)
+            path.quadTo(19, 20.5, 19, 19)
+            path.lineTo(19, 9.5)
+            path.lineTo(13, 3.5)
+            path.lineTo(13, 9.5)
+            path.lineTo(19, 9.5)
+            path.moveTo(12, 11)
+            path.lineTo(12, 17)
+            path.moveTo(9.5, 14.5)
+            path.lineTo(12, 17)
+            path.lineTo(14.5, 14.5)
+        case "connection":
+            path.moveTo(7.8, 11.8)
+            path.lineTo(5.3, 14.3)
+            path.cubicTo(1.9, 17.7, 6.3, 22.1, 9.7, 18.7)
+            path.lineTo(13.4, 15)
+            path.cubicTo(14.8, 13.6, 14.7, 11.6, 13.4, 10.4)
+            path.moveTo(16.2, 12.2)
+            path.lineTo(18.7, 9.7)
+            path.cubicTo(22.1, 6.3, 17.7, 1.9, 14.3, 5.3)
+            path.lineTo(10.6, 9)
+            path.cubicTo(9.2, 10.4, 9.3, 12.4, 10.6, 13.6)
+        case "open-file":
+            path.moveTo(15.5, 10.5)
+            path.lineTo(15.5, 17.5)
+            path.quadTo(15.5, 19, 14, 19)
+            path.lineTo(6, 19)
+            path.quadTo(4.5, 19, 4.5, 17.5)
+            path.lineTo(4.5, 9.5)
+            path.quadTo(4.5, 8, 6, 8)
+            path.lineTo(11, 8)
+            path.moveTo(13, 5)
+            path.lineTo(19.5, 5)
+            path.lineTo(19.5, 11.5)
+            path.moveTo(10, 14.5)
+            path.lineTo(19.5, 5)
+        case "folder":
+            path.moveTo(4.5, 6)
+            path.lineTo(9.5, 6)
+            path.lineTo(11.5, 8)
+            path.lineTo(19.5, 8)
+            path.quadTo(21, 8, 21, 9.5)
+            path.lineTo(21, 17)
+            path.quadTo(21, 18.5, 19.5, 18.5)
+            path.lineTo(4.5, 18.5)
+            path.quadTo(3, 18.5, 3, 17)
+            path.lineTo(3, 7.5)
+            path.quadTo(3, 6, 4.5, 6)
+            path.closeSubpath()
+        case "success":
+            path.moveTo(8, 12)
+            path.lineTo(10.8, 14.8)
+            path.lineTo(16, 9.6)
+        case "warning":
+            path.moveTo(12, 4.2)
+            path.lineTo(21, 19.5)
+            path.lineTo(3, 19.5)
+            path.closeSubpath()
+            path.moveTo(12, 9)
+            path.lineTo(12, 13.4)
+            path.moveTo(12, 16.4)
+            path.lineTo(12, 16.6)
+        case "error":
+            path.addEllipse(QRectF(4, 4, 16, 16))
+            path.moveTo(9, 9)
+            path.lineTo(15, 15)
+            path.moveTo(15, 9)
+            path.lineTo(9, 15)
+        case "working":
+            path.addEllipse(QRectF(4, 4, 16, 16))
+            path.moveTo(12, 7.5)
+            path.lineTo(12, 12)
+            path.lineTo(15, 13.7)
+        case "idle":
+            path.addEllipse(QRectF(4, 4, 16, 16))
+            path.moveTo(12, 8)
+            path.lineTo(12, 8.2)
+            path.moveTo(12, 11)
+            path.lineTo(12, 16)
+        case _:
+            raise ValueError(f"Unknown interface icon: {name}")
+
+    ink = color
+    if name == "success":
+        ink = QColor("#102C21") if color.lightnessF() > 0.6 else QColor("#FFFFFF")
+    pen = QPen(ink, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(size / 24, size / 24)
+        if name == "success":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawEllipse(QRectF(3, 3, 18, 18))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(pen)
+        painter.drawPath(path)
+        painter.end()
+        icon.addPixmap(pixmap)
+    return icon
 
 
 def app_icon() -> QIcon:
