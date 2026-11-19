@@ -128,6 +128,7 @@ class TemplateDownloadTests(unittest.TestCase):
         self.assertEqual(request.get_method(), "GET")
         self.assertIsNone(request.data)
         self.assertFalse(request.has_header("Authorization"))
+        self.assertTrue(request.get_header("User-agent").startswith("Data-Fetcher/"))
         self.assertGreater(kwargs["timeout"], 0)
         self.assertEqual(content, workbook)
         self.assertEqual(schema, read_template(workbook))

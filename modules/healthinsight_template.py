@@ -115,7 +115,10 @@ class _RejectRedirects(HTTPRedirectHandler):
 
 def download_template() -> tuple[bytes, TemplateSchema]:
     """Fetch the anonymous, blank workbook from the official HealthInsight route."""
-    request = Request(TEMPLATE_URL, headers={"Accept": _CONTENT_TYPE})
+    request = Request(TEMPLATE_URL, headers={
+        "Accept": _CONTENT_TYPE,
+        "User-Agent": "Data-Fetcher/1.0 (Windows; HealthInsight template check)",
+    })
     deadline = monotonic() + _NETWORK_TIMEOUT
     try:
         with build_opener(_RejectRedirects).open(request, timeout=_NETWORK_TIMEOUT) as response:
