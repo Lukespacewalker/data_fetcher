@@ -27,9 +27,9 @@ py -3.15 -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install PyInstaller==6.22.3
-.\.venv\Scripts\python.exe -m PyInstaller --noconfirm app.spec
+.\.venv\Scripts\python.exe -m PyInstaller app.spec
 ```
 
-เก็บไฟล์ใน `dist\data-fetcher` ไว้ด้วยกันเมื่อย้ายโปรแกรม ไฟล์ตั้งค่าและผลส่งออกจะถูกสร้างระหว่างใช้งาน
+เก็บไฟล์ใน `dist\data-fetcher` ไว้ด้วยกันเมื่อย้ายโปรแกรม ไฟล์ตั้งค่าและผลส่งออกจะถูกสร้างระหว่างใช้งาน หาก build ใหม่หลังจากเริ่มใช้งานแล้ว ให้ระบุ `--distpath` เป็นโฟลเดอร์ใหม่เพื่อเก็บไฟล์เดิมไว้
 
 ดาวน์โหลดโปรแกรมรุ่นเดิมได้ที่ [GitHub Releases v1](https://github.com/Lukespacewalker/data_fetcher/releases/tag/v1)

@@ -19,6 +19,13 @@ a = Analysis(
     excludes=[],
     noarchive=False,
 )
+
+# Qt links against the Windows ICU API. PyInstaller can instead resolve
+# ICU to a private DLL bundled by an unrelated application on PATH.
+binaries = [
+    entry for entry in a.binaries
+    if not Path(entry[0]).name.lower().startswith(("icuuc", "icudt", "icuin"))
+]
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -36,4 +43,4 @@ exe = EXE(
     icon=str(root / "icons" / "data-fetcher.ico"),
 )
 
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="data-fetcher")
+coll = COLLECT(exe, binaries, a.datas, strip=False, upx=False, name="data-fetcher")

@@ -72,7 +72,7 @@ def set_status(widget: QLabel, state: str, message: str) -> None:
 
 def date_picker() -> QDateEdit:
     picker = QDateEdit(QDate.currentDate())
-    picker.setLocale(QLocale(QLocale.Language.English, QLocale.Territory.UnitedKingdom))
+    picker.setLocale(QLocale("en_GB"))
     picker.setDisplayFormat("dd/MM/yyyy")
     picker.setCalendarPopup(True)
     return picker
