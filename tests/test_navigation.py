@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from PySide6.QtCore import QDeadlineTimer, QPoint, Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QTabWidget
 
@@ -68,6 +69,22 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(pane.horizontalScrollBar().maximum(), 0)
         bottom = page.open_file.mapTo(pane.viewport(), QPoint(0, page.open_file.height())).y()
         self.assertLessEqual(bottom, pane.viewport().height())
+
+    def test_top_pane_draws_one_short_centered_indicator(self):
+        bar = self.window.tabs.tabBar()
+        self.assertEqual(bar.height(), 48)
+        for index in (0, 1):
+            with self.subTest(selected_page=index):
+                self.window.tabs.setCurrentIndex(index)
+                rect = bar.tabRect(index)
+                snapshot = bar.grab()
+                ratio = snapshot.devicePixelRatio()
+                image = snapshot.toImage()
+                accent = bar.palette().color(QPalette.ColorRole.Highlight)
+                y = round((rect.bottom() - 4.5) * ratio)
+                xs = [x for x in range(image.width()) if image.pixelColor(x, y) == accent]
+                self.assertAlmostEqual(len(xs) / ratio, 16, delta=2)
+                self.assertAlmostEqual((xs[0] + xs[-1]) / (2 * ratio), rect.center().x(), delta=1.5)
 
     def test_healthinsight_check_blocks_stale_selection_and_installs_verified_file(self):
         selected = self.path / "test.xlsx"

@@ -1,10 +1,11 @@
 """Fluent-inspired Windows appearance for the Qt Widgets application."""
 
+from math import cos, sin, tau
 from string import Template
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QColor, QFont, QIcon, QPaintEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionTab, QTabBar
 
 from icons import styledark_rc, stylelight_rc  # Register the existing Qt control graphics.
 
@@ -29,8 +30,11 @@ LIGHT = {
     "on_primary": "#FFFFFF",
     "focus": "#087765",
     "focus_primary": "#052C23",
-    "nav_selected": "#D9EAE5",
     "nav_text": "#14473E",
+    "nav_hover": "rgba(0, 0, 0, 10)",
+    "nav_pressed": "rgba(0, 0, 0, 16)",
+    "nav_layer": "rgba(255, 255, 255, 128)",
+    "nav_divider": "rgba(0, 0, 0, 21)",
     "status_panel": "#FAFDFC",
     "success": "#176443",
     "warning": "#805011",
@@ -57,8 +61,11 @@ DARK = {
     "on_primary": "#092D24",
     "focus": "#88E7CE",
     "focus_primary": "#F0FFF8",
-    "nav_selected": "#2B4840",
     "nav_text": "#BAF2E3",
+    "nav_hover": "rgba(255, 255, 255, 15)",
+    "nav_pressed": "rgba(255, 255, 255, 10)",
+    "nav_layer": "rgba(255, 255, 255, 13)",
+    "nav_divider": "rgba(255, 255, 255, 24)",
     "status_panel": "#222E2B",
     "success": "#8ADEB0",
     "warning": "#F2CC8B",
@@ -83,42 +90,39 @@ QScrollArea QWidget#qt_scrollarea_viewport {
 
 QTabWidget#workspaceTabs::pane {
     border: 0;
+    border-top: 1px solid $nav_divider;
+    background: $nav_layer;
 }
 
 QTabWidget#workspaceTabs::tab-bar {
     alignment: left;
+    left: 4px;
 }
 
-QTabBar::tab {
+QTabBar#topNavigation {
+    background: transparent;
+}
+
+QTabBar#topNavigation::tab {
     background: transparent;
     color: $text;
-    border: 1px solid transparent;
-    border-bottom: 3px solid transparent;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    min-height: 22px;
-    margin-right: 5px;
-    padding: 5px 13px;
-    font-weight: 500;
+    border: 0;
+    border-radius: 4px;
+    margin: 2px 0;
+    padding: 0 12px 2px;
+    min-height: 42px;
 }
 
-QTabBar::tab:hover {
-    background: $hover;
+QTabBar#topNavigation::tab:!selected:hover {
+    background: $nav_hover;
 }
 
-QTabBar::tab:selected {
-    background: $nav_selected;
-    border-bottom-color: $primary;
-    color: $nav_text;
-    font-weight: 600;
+QTabBar#topNavigation::tab:!selected:pressed {
+    background: $nav_pressed;
 }
 
-QTabBar::tab:focus {
-    border-color: $focus;
-}
-
-QTabBar::tab:selected:focus {
-    border-bottom-color: $primary;
+QTabBar#topNavigation::tab:pressed {
+    color: $muted;
 }
 
 QScrollArea {
@@ -344,6 +348,40 @@ def apply_appearance(app: QApplication, dark: bool) -> None:
     app.setStyleSheet(STYLESHEET.substitute(colors))
 
 
+class TopNavigationBar(QTabBar):
+    """A flat pane on Mica with a short, centered selection indicator."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("topNavigation")
+        self.setAccessibleName("เมนูหลัก")
+        self.setExpanding(False)
+        self.setMinimumHeight(48)
+
+    def paintEvent(self, event: QPaintEvent):
+        super().paintEvent(event)
+        index = self.currentIndex()
+        if index < 0:
+            return
+
+        option = QStyleOptionTab()
+        self.initStyleOption(option, index)
+        bounds = QRectF(option.rect)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if (
+            option.state & QStyle.StateFlag.State_HasFocus
+            and option.state & QStyle.StateFlag.State_KeyboardFocusChange
+        ):
+            painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Link), 1.5))
+            painter.drawRoundedRect(bounds.adjusted(2, 3, -2, -3), 4, 4)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self.palette().color(QPalette.ColorRole.Highlight))
+        indicator = QRectF(bounds.center().x() - 8, bounds.bottom() - 7, 16, 3)
+        painter.drawRoundedRect(indicator, 1.5, 1.5)
+
+
 def interface_icon(name: str, color: QColor) -> QIcon:
     """Draw the app's small line icons at desktop and high-DPI sizes."""
     path = QPainterPath()
@@ -365,17 +403,14 @@ def interface_icon(name: str, color: QColor) -> QIcon:
             path.moveTo(9.5, 14.5)
             path.lineTo(12, 17)
             path.lineTo(14.5, 14.5)
-        case "connection":
-            path.moveTo(7.8, 11.8)
-            path.lineTo(5.3, 14.3)
-            path.cubicTo(1.9, 17.7, 6.3, 22.1, 9.7, 18.7)
-            path.lineTo(13.4, 15)
-            path.cubicTo(14.8, 13.6, 14.7, 11.6, 13.4, 10.4)
-            path.moveTo(16.2, 12.2)
-            path.lineTo(18.7, 9.7)
-            path.cubicTo(22.1, 6.3, 17.7, 1.9, 14.3, 5.3)
-            path.lineTo(10.6, 9)
-            path.cubicTo(9.2, 10.4, 9.3, 12.4, 10.6, 13.6)
+        case "settings":
+            path.moveTo(12 + 6.9 * cos(-tau / 16), 12 + 6.9 * sin(-tau / 16))
+            for tooth in range(8):
+                for offset, radius in ((-0.5, 6.9), (-0.18, 6.9), (-0.14, 9.1), (0.14, 9.1), (0.18, 6.9)):
+                    angle = (tooth + offset) * tau / 8
+                    path.lineTo(12 + radius * cos(angle), 12 + radius * sin(angle))
+            path.closeSubpath()
+            path.addEllipse(QRectF(9, 9, 6, 6))
         case "open-file":
             path.moveTo(15.5, 10.5)
             path.lineTo(15.5, 17.5)

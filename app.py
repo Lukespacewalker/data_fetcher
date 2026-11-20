@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from modules.appearance import app_icon, apply_appearance, interface_icon
+from modules.appearance import TopNavigationBar, app_icon, apply_appearance, interface_icon
 from modules.healthinsight_template import (
     MAX_TEMPLATE_BYTES,
     TEMPLATE_NAME,
@@ -62,7 +62,7 @@ def card() -> tuple[QFrame, QVBoxLayout]:
 
 def page_layout(page: QWidget, title: str, subtitle: str) -> QVBoxLayout:
     layout = QVBoxLayout(page)
-    layout.setContentsMargins(0, 17, 0, 10)
+    layout.setContentsMargins(22, 17, 22, 22)
     layout.setSpacing(12)
     header = QVBoxLayout()
     header.setSpacing(4)
@@ -545,7 +545,7 @@ class ExportPage(QWidget):
         if self.form_heading.isHidden() == short:
             return
         self.form_heading.setHidden(short)
-        self.layout().setContentsMargins(0, 7 if short else 17, 0, 10)
+        self.layout().setContentsMargins(22, 7 if short else 17, 22, 22)
         self.layout().setSpacing(8 if short else 12)
         inset = 11 if short else 20
         self.form_layout.setContentsMargins(22, inset, 22, inset)
@@ -690,10 +690,6 @@ class MainWindow(QMainWindow):
         self.caption_row.hide()
         shell.addWidget(self.caption_row)
 
-        layout = QVBoxLayout()
-        layout.setContentsMargins(22, 10, 22, 12)
-        shell.addLayout(layout, 1)
-
         reference = initial_reference or next(
             (path for path in templates if path.name.casefold() == TEMPLATE_NAME.casefold()), None
         )
@@ -703,21 +699,21 @@ class MainWindow(QMainWindow):
         self.export_view = scroll_page(self.export_page)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("workspaceTabs")
+        self.tabs.setTabBar(TopNavigationBar())
         self.tabs.setTabPosition(QTabWidget.TabPosition.North)
         self.tabs.setDocumentMode(True)
         self.tabs.setIconSize(QSize(16, 16))
         self.tabs.tabBar().setDrawBase(False)
-        self.tabs.tabBar().setExpanding(False)
         self.tabs.addTab(self.export_view, "ดึงข้อมูล")
         self.tabs.addTab(scroll_page(self.connection_page), "ตั้งค่า")
-        layout.addWidget(self.tabs, 1)
+        shell.addWidget(self.tabs, 1)
         self.update_nav_icons()
         self.export_page.result_changed.connect(self.schedule_result_reveal)
 
     def update_nav_icons(self):
         ink = self.palette().color(QPalette.ColorRole.WindowText)
         self.tabs.setTabIcon(0, interface_icon("export", ink))
-        self.tabs.setTabIcon(1, interface_icon("connection", ink))
+        self.tabs.setTabIcon(1, interface_icon("settings", ink))
 
     def enable_windows_chrome(self, dark: bool):
         if not install_window_chrome(self, dark):
