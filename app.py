@@ -701,7 +701,6 @@ class MainWindow(QMainWindow):
         self.tabs.setObjectName("workspaceTabs")
         self.tabs.setTabBar(TopNavigationBar())
         self.tabs.setTabPosition(QTabWidget.TabPosition.North)
-        self.tabs.setDocumentMode(True)
         self.tabs.setIconSize(QSize(16, 16))
         self.tabs.tabBar().setDrawBase(False)
         self.tabs.addTab(self.export_view, "ดึงข้อมูล")

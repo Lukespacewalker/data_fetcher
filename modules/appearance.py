@@ -4,8 +4,21 @@ from math import cos, sin, tau
 from string import Template
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPaintEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionTab, QTabBar
+from PySide6.QtGui import (
+    QColor,
+    QFocusEvent,
+    QFont,
+    QIcon,
+    QKeyEvent,
+    QMouseEvent,
+    QPaintEvent,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import QApplication, QTabBar
 
 from icons import styledark_rc, stylelight_rc  # Register the existing Qt control graphics.
 
@@ -353,6 +366,7 @@ class TopNavigationBar(QTabBar):
 
     def __init__(self):
         super().__init__()
+        self._keyboard_focus = False
         self.setObjectName("topNavigation")
         self.setAccessibleName("เมนูหลัก")
         self.setExpanding(False)
@@ -364,15 +378,10 @@ class TopNavigationBar(QTabBar):
         if index < 0:
             return
 
-        option = QStyleOptionTab()
-        self.initStyleOption(option, index)
-        bounds = QRectF(option.rect)
+        bounds = QRectF(self.tabRect(index))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if (
-            option.state & QStyle.StateFlag.State_HasFocus
-            and option.state & QStyle.StateFlag.State_KeyboardFocusChange
-        ):
+        if self.hasFocus() and self._keyboard_focus:
             painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Link), 1.5))
             painter.drawRoundedRect(bounds.adjusted(2, 3, -2, -3), 4, 4)
 
@@ -380,6 +389,23 @@ class TopNavigationBar(QTabBar):
         painter.setBrush(self.palette().color(QPalette.ColorRole.Highlight))
         indicator = QRectF(bounds.center().x() - 8, bounds.bottom() - 7, 16, 3)
         painter.drawRoundedRect(indicator, 1.5, 1.5)
+
+    def focusInEvent(self, event: QFocusEvent):
+        self._keyboard_focus = event.reason() in (
+            Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason,
+        )
+        super().focusInEvent(event)
+        self.update()
+
+    def keyPressEvent(self, event: QKeyEvent):
+        self._keyboard_focus = True
+        super().keyPressEvent(event)
+        self.update()
+
+    def mousePressEvent(self, event: QMouseEvent):
+        self._keyboard_focus = False
+        super().mousePressEvent(event)
+        self.update()
 
 
 def interface_icon(name: str, color: QColor) -> QIcon:
