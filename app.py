@@ -35,6 +35,7 @@ from modules.healthinsight_template import (
     read_template,
 )
 from modules.settings import ConnectionSettings
+from modules.version import VERSION
 from modules.windows_backdrop import (
     apply_mica,
     caption_height,
@@ -783,6 +784,7 @@ def find_templates(app_dir: Path, resource_dir: Path) -> list[Path]:
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Data Fetcher")
+    app.setApplicationVersion(VERSION)
     app.setWindowIcon(app_icon())
     hints = app.styleHints()
 

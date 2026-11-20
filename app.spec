@@ -1,6 +1,27 @@
 from pathlib import Path
+from runpy import run_path
+
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+)
 
 root = Path(SPECPATH)
+version = run_path(str(root / "modules" / "version.py"))["VERSION"]
+windows_version = (*map(int, version.split(".")), 0)
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=windows_version, prodvers=windows_version),
+    kids=[
+        StringFileInfo([StringTable("040904B0", [
+            StringStruct("FileDescription", "Data Fetcher for HosXP"),
+            StringStruct("FileVersion", version),
+            StringStruct("OriginalFilename", "data-fetcher.exe"),
+            StringStruct("ProductName", "Data Fetcher"),
+            StringStruct("ProductVersion", version),
+        ])]),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+    ],
+)
+
 templates = [
     (str(root / "templates" / name), "templates")
     for name in ("HealthInsight.xlsx", "OMCheckupTemplate.xlsx", "OMCheckupTemplate_old.xlsx")
@@ -41,6 +62,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     icon=str(root / "icons" / "data-fetcher.ico"),
+    version=version_info,
 )
 
 coll = COLLECT(exe, binaries, a.datas, strip=False, upx=False, name="data-fetcher")

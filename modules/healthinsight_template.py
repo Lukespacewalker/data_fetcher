@@ -11,6 +11,8 @@ from zlib import error as CompressionError
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
+from modules.version import VERSION
+
 
 TEMPLATE_NAME = "HealthInsight.xlsx"
 TEMPLATE_URL = "https://checkup.doctortons.com/api/Excel/import-template"
@@ -117,7 +119,7 @@ def download_template() -> tuple[bytes, TemplateSchema]:
     """Fetch the anonymous, blank workbook from the official HealthInsight route."""
     request = Request(TEMPLATE_URL, headers={
         "Accept": _CONTENT_TYPE,
-        "User-Agent": "Data-Fetcher/1.0 (Windows; HealthInsight template check)",
+        "User-Agent": f"Data-Fetcher/{VERSION} (Windows; HealthInsight template check)",
     })
     deadline = monotonic() + _NETWORK_TIMEOUT
     try:
