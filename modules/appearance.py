@@ -235,6 +235,10 @@ QLabel[role="caption"] {
     font-weight: 600;
 }
 
+QLabel#appCredits {
+    font-size: 9pt;
+}
+
 QPushButton[captionControl="true"] {
     background: transparent;
     border: 0;

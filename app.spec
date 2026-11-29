@@ -33,7 +33,7 @@ a = Analysis(
     [str(root / "app.py")],
     pathex=[],
     binaries=[],
-    datas=[*templates, (str(app_icon), "icons")],
+    datas=[*templates, (str(app_icon), "icons"), (str(root / "icons" / "quack-honk.png"), "icons")],
     hiddenimports=["mysql.connector", "mysql.connector.locales.eng.client_error"],
     hookspath=[],
     hooksconfig={},

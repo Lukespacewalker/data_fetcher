@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QEvent, QLocale, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QPalette, QResizeEvent
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QPalette, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -118,6 +118,55 @@ def scroll_page(page: QWidget) -> QScrollArea:
     area.setWidget(page)
     area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     return area
+
+
+class CreditLinks(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("appCredits")
+        self.setProperty("role", "muted")
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        )
+        self.setOpenExternalLinks(True)
+        self.refresh_links()
+
+    def changeEvent(self, event: QEvent):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self.refresh_links()
+
+    def refresh_links(self):
+        # QLabel's rich text retains its original link color across theme changes.
+        color = self.palette().color(QPalette.ColorRole.Link).name()
+        lines = (
+            ("โดย Quack &amp; Honk", "www.quackandhonk.com"),
+            ("พัฒนาโดย นพ.สุทธิศักดิ์", "www.doctortons.com"),
+        )
+        self.setText("<br>".join(
+            f'{credit} - <a href="https://{domain}" style="color: {color}">{domain}</a>'
+            for credit, domain in lines
+        ))
+
+
+def add_navigation_credits(tabs: QTabWidget) -> None:
+    panel = QWidget()
+    layout = QHBoxLayout(panel)
+    layout.setContentsMargins(0, 0, 16, 0)
+    layout.setSpacing(8)
+    credits = CreditLinks()
+    layout.addWidget(credits)
+
+    logo = QLabel()
+    logo.setObjectName("quackHonkLogo")
+    logo.setFixedSize(28, 28)
+    logo.setPixmap(QPixmap(str(Path(__file__).resolve().parent / "icons" / "quack-honk.png")))
+    logo.setScaledContents(True)
+    layout.addWidget(logo)
+    tabs.setCornerWidget(panel, Qt.Corner.TopRightCorner)
+    QWidget.setTabOrder(tabs.tabBar(), credits)
 
 
 class TemplateCheck(QThread):
@@ -328,19 +377,6 @@ class ConnectionPage(QWidget):
         panel, content = card()
         layout.addWidget(panel)
         layout.addWidget(template_controls)
-        credits = QLabel(
-            'โดย Quack &amp; Honk - <a href="https://www.quackandhonk.com">www.quackandhonk.com</a><br>'
-            'พัฒนาโดย นพ.สุทธิศักดิ์ - <a href="https://www.doctortons.com">www.doctortons.com</a>'
-        )
-        credits.setObjectName("appCredits")
-        credits.setProperty("role", "muted")
-        credits.setTextFormat(Qt.TextFormat.RichText)
-        credits.setWordWrap(True)
-        credits.setTextInteractionFlags(
-            Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
-        )
-        credits.setOpenExternalLinks(True)
-        layout.addWidget(credits)
         layout.addStretch()
 
         content.addWidget(label("ตั้งค่า MySQL", "section"))
@@ -729,6 +765,7 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().setDrawBase(False)
         self.tabs.addTab(self.export_view, "ดึงข้อมูล")
         self.tabs.addTab(scroll_page(self.connection_page), "ตั้งค่า")
+        add_navigation_credits(self.tabs)
         shell.addWidget(self.tabs, 1)
         self.update_nav_icons()
         self.export_page.result_changed.connect(self.schedule_result_reveal)

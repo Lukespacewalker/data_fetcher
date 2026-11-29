@@ -107,9 +107,30 @@ class NavigationTests(unittest.TestCase):
         self.assertGreaterEqual(view.width() - right - 1, 8)
 
         bar.setValue(bar.maximum())
-        credits = self.window.connection_page.findChild(QLabel, "appCredits")
-        bottom = credits.mapTo(view.viewport(), QPoint(0, credits.height())).y()
+        template = self.window.template_controls
+        bottom = template.mapTo(view.viewport(), QPoint(0, template.height())).y()
         self.assertLessEqual(bottom, view.viewport().height())
+
+    def test_brand_credit_fits_to_the_right_of_both_top_tabs(self):
+        tabs = self.window.tabs
+        bar = tabs.tabBar()
+        panel = tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        credits = panel.findChild(QLabel, "appCredits")
+        logo = panel.findChild(QLabel, "quackHonkLogo")
+        self.assertFalse(logo.pixmap().isNull())
+
+        for width in (590, 960):
+            self.window.resize(width, 478)
+            for page in (0, 1):
+                with self.subTest(width=width, page=page):
+                    tabs.setCurrentIndex(page)
+                    self.app.processEvents()
+                    self.assertTrue(panel.isVisible())
+                    self.assertEqual(panel.geometry().right(), tabs.rect().right())
+                    self.assertLess(bar.geometry().right(), panel.x())
+                    self.assertGreaterEqual(credits.width(), credits.sizeHint().width())
+                    self.assertGreaterEqual(panel.y(), bar.y())
+                    self.assertLessEqual(panel.geometry().bottom(), bar.geometry().bottom())
 
     def test_top_pane_draws_one_short_centered_indicator(self):
         bar = self.window.tabs.tabBar()
