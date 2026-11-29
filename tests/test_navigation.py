@@ -7,7 +7,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QDeadlineTimer, QPoint, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QBoxLayout, QTabWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QStyle, QStyleOptionSlider, QTabWidget
 
 from app import MainWindow
 from modules.appearance import app_icon, apply_appearance
@@ -88,6 +88,28 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(pane.horizontalScrollBar().maximum(), 0)
         bottom = page.open_file.mapTo(pane.viewport(), QPoint(0, page.open_file.height())).y()
         self.assertLessEqual(bottom, pane.viewport().height())
+
+    def test_compact_settings_scrollbar_thumb_clears_the_resize_edge(self):
+        self.window.resize(590, 430)
+        self.window.tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        view = self.window.tabs.currentWidget()
+        bar = view.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+
+        option = QStyleOptionSlider()
+        bar.initStyleOption(option)
+        thumb = bar.style().subControlRect(
+            QStyle.ComplexControl.CC_ScrollBar, option, QStyle.SubControl.SC_ScrollBarSlider, bar
+        )
+        self.assertEqual(thumb.width(), 12)
+        right = bar.mapTo(view, thumb.topRight()).x()
+        self.assertGreaterEqual(view.width() - right - 1, 8)
+
+        bar.setValue(bar.maximum())
+        credits = self.window.connection_page.findChild(QLabel, "appCredits")
+        bottom = credits.mapTo(view.viewport(), QPoint(0, credits.height())).y()
+        self.assertLessEqual(bottom, view.viewport().height())
 
     def test_top_pane_draws_one_short_centered_indicator(self):
         bar = self.window.tabs.tabBar()

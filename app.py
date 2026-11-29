@@ -328,6 +328,19 @@ class ConnectionPage(QWidget):
         panel, content = card()
         layout.addWidget(panel)
         layout.addWidget(template_controls)
+        credits = QLabel(
+            'โดย Quack &amp; Honk - <a href="https://www.quackandhonk.com">www.quackandhonk.com</a><br>'
+            'พัฒนาโดย นพ.สุทธิศักดิ์ - <a href="https://www.doctortons.com">www.doctortons.com</a>'
+        )
+        credits.setObjectName("appCredits")
+        credits.setProperty("role", "muted")
+        credits.setTextFormat(Qt.TextFormat.RichText)
+        credits.setWordWrap(True)
+        credits.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        )
+        credits.setOpenExternalLinks(True)
+        layout.addWidget(credits)
         layout.addStretch()
 
         content.addWidget(label("ตั้งค่า MySQL", "section"))

@@ -48,6 +48,9 @@ LIGHT = {
     "nav_pressed": "rgba(0, 0, 0, 16)",
     "nav_layer": "rgba(255, 255, 255, 128)",
     "nav_divider": "rgba(0, 0, 0, 21)",
+    "scroll_thumb": "#757575",
+    "scroll_hover": "#545454",
+    "scroll_pressed": "#3D3D3D",
     "status_panel": "#FAFDFC",
     "success": "#176443",
     "warning": "#805011",
@@ -78,6 +81,9 @@ DARK = {
     "nav_pressed": "rgba(255, 255, 255, 10)",
     "nav_layer": "rgba(255, 255, 255, 13)",
     "nav_divider": "rgba(255, 255, 255, 24)",
+    "scroll_thumb": "#929292",
+    "scroll_hover": "#B5B5B5",
+    "scroll_pressed": "#D2D2D2",
     "status_panel": "#222E2B",
     "success": "#8ADEB0",
     "warning": "#F2CC8B",
@@ -139,6 +145,72 @@ QTabBar#topNavigation::tab:pressed {
 QScrollArea {
     background: transparent;
     border: 0;
+}
+
+QScrollBar {
+    background: transparent;
+    border: 0;
+}
+
+QScrollBar:vertical {
+    width: 12px;
+}
+
+QScrollBar:horizontal {
+    height: 12px;
+}
+
+/* Keep the page scrollbar inside the frameless window's resize border. */
+QScrollArea QScrollBar:vertical {
+    width: 20px;
+    margin-right: 8px;
+}
+
+QScrollArea QScrollBar:horizontal {
+    height: 20px;
+    margin-bottom: 8px;
+}
+
+QScrollBar::handle {
+    background: $scroll_thumb;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:vertical {
+    min-height: 28px;
+    margin: 2px 4px;
+}
+
+QScrollBar::handle:horizontal {
+    min-width: 28px;
+    margin: 4px 2px;
+}
+
+QScrollBar::handle:hover,
+QScrollBar::handle:pressed {
+    background: $scroll_hover;
+    margin: 2px;
+}
+
+QScrollBar::handle:pressed {
+    background: $scroll_pressed;
+}
+
+QScrollBar::add-line,
+QScrollBar::sub-line,
+QScrollBar::up-arrow,
+QScrollBar::down-arrow,
+QScrollBar::left-arrow,
+QScrollBar::right-arrow {
+    width: 0;
+    height: 0;
+    background: transparent;
+}
+
+QScrollBar::add-page,
+QScrollBar::sub-page,
+QAbstractScrollArea::corner {
+    background: transparent;
 }
 
 QFrame[card="true"] {
