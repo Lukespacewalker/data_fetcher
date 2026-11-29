@@ -5,13 +5,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from PySide6.QtCore import QDeadlineTimer, QPoint, Qt
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QPalette, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QStyle, QStyleOptionSlider, QTabWidget
 
 from app import MainWindow
 from modules.appearance import app_icon, apply_appearance
 from modules.healthinsight_template import TEMPLATE_NAME, read_template
+from modules.version import VERSION
 from test_healthinsight_template import DICTIONARY, make_template
 
 
@@ -65,6 +66,12 @@ class NavigationTests(unittest.TestCase):
         self.assertFalse(window.caption_icon.pixmap().isNull())
         self.assertGreaterEqual(window.caption_title.font().pointSizeF(), 12)
         self.assertLess(window.caption_title.geometry().right(), buttons[0].x())
+        version = window.caption_version
+        self.assertEqual(version.text(), f"v{VERSION}")
+        self.assertEqual(version.x(), window.caption_title.x())
+        self.assertGreater(version.y(), window.caption_title.geometry().bottom())
+        self.assertLess(version.geometry().bottom(), row.height())
+        self.assertLess(version.geometry().right(), buttons[0].x())
         self.assertEqual(row.width() - buttons[0].x(), 138)
         for button in buttons:
             self.assertEqual((button.y(), button.width(), button.height()), (0, 46, 32))
@@ -118,6 +125,12 @@ class NavigationTests(unittest.TestCase):
         credits = panel.findChild(QLabel, "appCredits")
         logo = panel.findChild(QLabel, "quackHonkLogo")
         self.assertFalse(logo.pixmap().isNull())
+        rendered_credit = QTextDocument()
+        rendered_credit.setHtml(credits.text())
+        self.assertEqual(
+            rendered_credit.toPlainText().splitlines(),
+            ["โดย Quack & Honk", "พัฒนาโดย นพ.สุทธิศักดิ์"],
+        )
 
         for width in (590, 960):
             self.window.resize(width, 478)
@@ -131,6 +144,8 @@ class NavigationTests(unittest.TestCase):
                     self.assertGreaterEqual(credits.width(), credits.sizeHint().width())
                     self.assertGreaterEqual(panel.y(), bar.y())
                     self.assertLessEqual(panel.geometry().bottom(), bar.geometry().bottom())
+                    credit_bottom = panel.y() + max(credits.geometry().bottom(), logo.geometry().bottom())
+                    self.assertGreaterEqual(bar.geometry().bottom() - credit_bottom, 6)
 
     def test_top_pane_draws_one_short_centered_indicator(self):
         bar = self.window.tabs.tabBar()

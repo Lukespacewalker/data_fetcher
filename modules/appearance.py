@@ -235,6 +235,11 @@ QLabel[role="caption"] {
     font-weight: 600;
 }
 
+QLabel[role="captionVersion"] {
+    color: $muted;
+    font-size: 9pt;
+}
+
 QLabel#appCredits {
     font-size: 9pt;
 }

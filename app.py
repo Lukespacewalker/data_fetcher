@@ -142,19 +142,19 @@ class CreditLinks(QLabel):
         # QLabel's rich text retains its original link color across theme changes.
         color = self.palette().color(QPalette.ColorRole.Link).name()
         lines = (
-            ("โดย Quack &amp; Honk", "www.quackandhonk.com"),
-            ("พัฒนาโดย นพ.สุทธิศักดิ์", "www.doctortons.com"),
+            ("โดย", "Quack &amp; Honk", "www.quackandhonk.com"),
+            ("พัฒนาโดย", "นพ.สุทธิศักดิ์", "www.doctortons.com"),
         )
         self.setText("<br>".join(
-            f'{credit} - <a href="https://{domain}" style="color: {color}">{domain}</a>'
-            for credit, domain in lines
+            f'{prefix} <a href="https://{domain}" style="color: {color}">{name}</a>'
+            for prefix, name, domain in lines
         ))
 
 
 def add_navigation_credits(tabs: QTabWidget) -> None:
     panel = QWidget()
     layout = QHBoxLayout(panel)
-    layout.setContentsMargins(0, 0, 16, 0)
+    layout.setContentsMargins(0, 0, 16, 6)
     layout.setSpacing(8)
     credits = CreditLinks()
     layout.addWidget(credits)
@@ -737,7 +737,14 @@ class MainWindow(QMainWindow):
         caption.addWidget(self.caption_icon)
         caption.addSpacing(9)
         self.caption_title = label("Data Fetcher", "caption")
-        caption.addWidget(self.caption_title)
+        self.caption_version = label(f"v{VERSION}", "captionVersion")
+        caption_text = QVBoxLayout()
+        caption_text.setSpacing(0)
+        caption_text.addStretch()
+        caption_text.addWidget(self.caption_title)
+        caption_text.addWidget(self.caption_version)
+        caption_text.addStretch()
+        caption.addLayout(caption_text)
         caption.addStretch()
         self.caption_minimize = CaptionButton("minimize", "ย่อหน้าต่าง")
         self.caption_maximize = CaptionButton("maximize", "ขยายหน้าต่าง")
