@@ -26,13 +26,14 @@ templates = [
     (str(root / "templates" / name), "templates")
     for name in ("HealthInsight.xlsx", "OMCheckupTemplate.xlsx", "OMCheckupTemplate_old.xlsx")
 ]
+app_icon = root / "icons" / "data-fetcher.ico"
 
 
 a = Analysis(
     [str(root / "app.py")],
     pathex=[],
     binaries=[],
-    datas=templates,
+    datas=[*templates, (str(app_icon), "icons")],
     hiddenimports=["mysql.connector", "mysql.connector.locales.eng.client_error"],
     hookspath=[],
     hooksconfig={},
@@ -61,7 +62,7 @@ exe = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
-    icon=str(root / "icons" / "data-fetcher.ico"),
+    icon=str(app_icon),
     version=version_info,
 )
 

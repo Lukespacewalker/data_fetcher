@@ -1,6 +1,7 @@
 """Fluent-inspired Windows appearance for the Qt Widgets application."""
 
 from math import cos, sin, tau
+from pathlib import Path
 from string import Template
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -18,7 +19,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QApplication, QTabBar
+from PySide6.QtWidgets import QApplication, QPushButton, QTabBar
 
 from icons import styledark_rc, stylelight_rc  # Register the existing Qt control graphics.
 
@@ -26,8 +27,7 @@ from icons import styledark_rc, stylelight_rc  # Register the existing Qt contro
 LIGHT = {
     "arrow": ":/newPrefix/img light/ComboBox.png",
     "disabled_arrow": ":/newPrefix/img light/ComboBoxDisabled.png",
-    "workspace": "#EFF5F4",
-    "workspace_tint": "#E8F3F0",
+    "workspace": "#F3F3F3",
     "surface": "#FFFFFF",
     "field": "#FDFEFE",
     "text": "#172724",
@@ -57,8 +57,7 @@ LIGHT = {
 DARK = {
     "arrow": ":/ComboBox/img dark/ComboBox.png",
     "disabled_arrow": ":/ComboBox/img dark/ComboBoxDisabled.png",
-    "workspace": "#171F1E",
-    "workspace_tint": "#1A2724",
+    "workspace": "#202020",
     "surface": "#222E2B",
     "field": "#172320",
     "text": "#EEF6F3",
@@ -88,8 +87,7 @@ DARK = {
 
 STYLESHEET = Template("""
 QWidget#workspace {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                stop:0 $workspace, stop:1 $workspace_tint);
+    background: $workspace;
 }
 
 QWidget#workspace[mica="true"], QFrame#captionRow {
@@ -161,8 +159,37 @@ QLabel {
 }
 
 QLabel[role="caption"] {
-    font-size: 9.5pt;
+    font-size: 12pt;
     font-weight: 600;
+}
+
+QPushButton[captionControl="true"] {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    min-width: 46px;
+    max-width: 46px;
+    min-height: 32px;
+    max-height: 32px;
+}
+
+QPushButton[captionControl="true"]:hover,
+QPushButton[captionControl="true"][captionHovered="true"] {
+    background: $nav_hover;
+}
+
+QPushButton[captionControl="true"]:pressed,
+QPushButton[captionControl="true"][captionPressed="true"] {
+    background: $nav_pressed;
+}
+
+QPushButton#captionClose:hover {
+    background: #C42B1C;
+}
+
+QPushButton#captionClose:pressed {
+    background: #A52417;
 }
 
 QLabel[role="pageTitle"] {
@@ -361,6 +388,51 @@ def apply_appearance(app: QApplication, dark: bool) -> None:
     app.setStyleSheet(STYLESHEET.substitute(colors))
 
 
+class CaptionButton(QPushButton):
+    """Draw a Windows-style caption glyph on a normal Qt button."""
+
+    def __init__(self, symbol: str, name: str):
+        super().__init__()
+        self.symbol = symbol
+        self.setObjectName("caption" + symbol.title())
+        self.setProperty("captionControl", True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoDefault(False)
+        self.set_caption_name(name)
+
+    def set_caption_name(self, name: str):
+        self.setAccessibleName(name)
+        self.setToolTip(name)
+
+    def paintEvent(self, event: QPaintEvent):
+        super().paintEvent(event)
+        role = QPalette.ColorRole.WindowText if self.window().isActiveWindow() else QPalette.ColorRole.PlaceholderText
+        ink = self.palette().color(role)
+        if self.symbol == "close" and (self.underMouse() or self.isDown()):
+            ink = QColor(Qt.GlobalColor.white)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.translate(self.width() / 2, self.height() / 2)
+        painter.setPen(QPen(ink, 1))
+        match self.symbol:
+            case "minimize":
+                painter.drawLine(QPointF(-5, 0.5), QPointF(5, 0.5))
+            case "maximize":
+                painter.drawRect(QRectF(-4.5, -4.5, 9, 9))
+            case "restore":
+                painter.drawRect(QRectF(-4.5, -2.5, 7, 7))
+                back = QPainterPath(QPointF(-2.5, -2.5))
+                back.lineTo(-2.5, -4.5)
+                back.lineTo(4.5, -4.5)
+                back.lineTo(4.5, 2.5)
+                back.lineTo(2.5, 2.5)
+                painter.drawPath(back)
+            case "close":
+                painter.drawLine(QPointF(-4.5, -4.5), QPointF(4.5, 4.5))
+                painter.drawLine(QPointF(-4.5, 4.5), QPointF(4.5, -4.5))
+
+
 class TopNavigationBar(QTabBar):
     """A flat pane on Mica with a short, centered selection indicator."""
 
@@ -521,47 +593,4 @@ def interface_icon(name: str, color: QColor) -> QIcon:
 
 
 def app_icon() -> QIcon:
-    icon = QIcon()
-    for size in (16, 24, 32, 48, 64, 128, 256):
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.scale(size / 48, size / 48)
-
-        painter.setPen(QPen(QColor("#358473"), 1))
-        painter.setBrush(QColor("#106454"))
-        painter.drawRoundedRect(QRectF(1, 1, 46, 46), 12, 12)
-
-        paper = QPainterPath()
-        paper.moveTo(17, 11)
-        paper.lineTo(26, 11)
-        paper.lineTo(33, 18)
-        paper.lineTo(33, 34)
-        paper.quadTo(33, 36, 31, 36)
-        paper.lineTo(17, 36)
-        paper.quadTo(15, 36, 15, 34)
-        paper.lineTo(15, 13)
-        paper.quadTo(15, 11, 17, 11)
-        paper.closeSubpath()
-        painter.setBrush(QColor("#F2FFF9"))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawPath(paper)
-
-        fold = QPainterPath(QPointF(26, 11))
-        fold.lineTo(26, 18)
-        fold.lineTo(33, 18)
-        fold.closeSubpath()
-        painter.setBrush(QColor("#8FDCBA"))
-        painter.drawPath(fold)
-
-        arrow_pen = QPen(QColor("#106454"))
-        arrow_pen.setWidthF(2.25)
-        arrow_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(arrow_pen)
-        painter.drawLine(QPointF(24, 20.5), QPointF(24, 30.5))
-        painter.drawLine(QPointF(20.3, 26.8), QPointF(24, 30.5))
-        painter.drawLine(QPointF(27.7, 26.8), QPointF(24, 30.5))
-        painter.end()
-        icon.addPixmap(pixmap)
-    return icon
+    return QIcon(str(Path(__file__).resolve().parent.parent / "icons" / "data-fetcher.ico"))

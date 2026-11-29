@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QTabWidget
 
 from app import MainWindow
-from modules.appearance import apply_appearance
+from modules.appearance import app_icon, apply_appearance
 from modules.healthinsight_template import TEMPLATE_NAME, read_template
 from test_healthinsight_template import DICTIONARY, make_template
 
@@ -49,6 +49,25 @@ class NavigationTests(unittest.TestCase):
                 QTest.keyClick(tabs.tabBar(), Qt.Key.Key_Left)
                 self.assertTrue(page.isVisible())
                 self.assertEqual(page.complaint.text(), "sample")
+
+    def test_title_bar_reserves_space_for_caption_buttons_at_minimum_width(self):
+        window = self.window
+        window.setWindowIcon(app_icon())
+        with patch("app.install_window_chrome", return_value=True), patch("app.caption_height", return_value=48):
+            window.enable_windows_chrome(False)
+        window.resize(590, 478)
+        self.app.processEvents()
+
+        row = window.caption_row
+        buttons = (window.caption_minimize, window.caption_maximize, window.caption_close)
+        self.assertEqual(row.height(), 48)
+        self.assertEqual(window.tabs.y(), row.height())
+        self.assertFalse(window.caption_icon.pixmap().isNull())
+        self.assertGreaterEqual(window.caption_title.font().pointSizeF(), 12)
+        self.assertLess(window.caption_title.geometry().right(), buttons[0].x())
+        self.assertEqual(row.width() - buttons[0].x(), 138)
+        for button in buttons:
+            self.assertEqual((button.y(), button.width(), button.height()), (0, 46, 32))
 
     def test_result_below_form_with_actions_visible_in_a_compact_window(self):
         self.window.resize(590, 430)

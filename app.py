@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from modules.appearance import TopNavigationBar, app_icon, apply_appearance, interface_icon
+from modules.appearance import CaptionButton, TopNavigationBar, app_icon, apply_appearance, interface_icon
 from modules.healthinsight_template import (
     MAX_TEMPLATE_BYTES,
     TEMPLATE_NAME,
@@ -681,13 +681,23 @@ class MainWindow(QMainWindow):
         self.caption_row = QFrame()
         self.caption_row.setObjectName("captionRow")
         caption = QHBoxLayout(self.caption_row)
-        caption.setContentsMargins(22, 0, 156, 0)
-        caption.setSpacing(8)
+        caption.setContentsMargins(16, 0, 0, 0)
+        caption.setSpacing(0)
         self.caption_icon = QLabel()
-        self.caption_icon.setFixedSize(20, 20)
+        self.caption_icon.setFixedSize(24, 24)
         caption.addWidget(self.caption_icon)
-        caption.addWidget(label("Data Fetcher", "caption"))
+        caption.addSpacing(9)
+        self.caption_title = label("Data Fetcher", "caption")
+        caption.addWidget(self.caption_title)
         caption.addStretch()
+        self.caption_minimize = CaptionButton("minimize", "ย่อหน้าต่าง")
+        self.caption_maximize = CaptionButton("maximize", "ขยายหน้าต่าง")
+        self.caption_close = CaptionButton("close", "ปิดหน้าต่าง")
+        self.caption_minimize.clicked.connect(self.showMinimized)
+        self.caption_maximize.clicked.connect(self.toggle_maximized)
+        self.caption_close.clicked.connect(self.close)
+        for control in (self.caption_minimize, self.caption_maximize, self.caption_close):
+            caption.addWidget(control, 0, Qt.AlignmentFlag.AlignTop)
         self.caption_row.hide()
         shell.addWidget(self.caption_row)
 
@@ -729,8 +739,15 @@ class MainWindow(QMainWindow):
     def refresh_caption(self):
         height = caption_height(self)
         self.caption_row.setFixedHeight(height)
-        self.caption_icon.setPixmap(self.windowIcon().pixmap(QSize(20, 20), self.devicePixelRatioF()))
+        self.caption_icon.setPixmap(self.windowIcon().pixmap(self.caption_icon.size(), self.devicePixelRatioF()))
         self.setMinimumHeight(430 + height)
+
+    @Slot()
+    def toggle_maximized(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
 
     def nativeEvent(self, event_type, message):
         handled, result = handle_window_message(self, event_type, message)
@@ -742,6 +759,11 @@ class MainWindow(QMainWindow):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange) and hasattr(self, "tabs"):
             self.update_nav_icons()
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "caption_maximize"):
+            maximized = self.isMaximized()
+            self.caption_maximize.symbol = "restore" if maximized else "maximize"
+            self.caption_maximize.set_caption_name("คืนขนาดหน้าต่าง" if maximized else "ขยายหน้าต่าง")
+            self.caption_maximize.update()
 
     def resizeEvent(self, event: QResizeEvent):
         super().resizeEvent(event)
