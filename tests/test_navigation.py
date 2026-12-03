@@ -4,14 +4,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from mysql.connector.errors import NotSupportedError, ProgrammingError
 from PySide6.QtCore import QDeadlineTimer, QPoint, Qt
 from PySide6.QtGui import QPalette, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QStyle, QStyleOptionSlider, QTabWidget
+from sqlalchemy.exc import DBAPIError
 
-from app import MainWindow
+from app import ExportJob, MainWindow
 from modules.appearance import app_icon, apply_appearance
 from modules.healthinsight_template import TEMPLATE_NAME, read_template
+from modules.settings import ConnectionSettings
 from modules.version import VERSION
 from test_healthinsight_template import DICTIONARY, make_template
 
@@ -95,6 +98,31 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(pane.horizontalScrollBar().maximum(), 0)
         bottom = page.open_file.mapTo(pane.viewport(), QPoint(0, page.open_file.height())).y()
         self.assertLessEqual(bottom, pane.viewport().height())
+
+    def test_exports_explain_unsupported_mysql_auth_without_exposing_driver_details(self):
+        settings = ConnectionSettings("127.0.0.1", "3306", "reader", "fixture-password", "test")
+        job = ExportJob(settings, self.path / "test.xlsx", "sample", None, None, self.path / "outputs")
+        cases = (
+            (
+                NotSupportedError("Authentication plugin 'fixture-plugin' is not supported"),
+                "โปรแกรมรุ่นนี้ไม่รองรับวิธียืนยันตัวตนที่บัญชี MySQL ใช้",
+            ),
+            (
+                NotSupportedError("Fixture TLS error"),
+                "อ่านข้อมูลจาก HosXP ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อและสิทธิ์การอ่านฐานข้อมูล",
+            ),
+            (
+                ProgrammingError("Fixture access denied", errno=1045),
+                "เชื่อมต่อ MySQL ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่าการเชื่อมต่อ",
+            ),
+        )
+        for original, message in cases:
+            with self.subTest(message=message), patch("modules.fetcher.Fetcher") as constructor:
+                constructor.return_value.get_data.side_effect = DBAPIError(
+                    "fixture query", {"password": "fixture-password"}, original
+                )
+                self.assertEqual(job.export(), ("error", message))
+                constructor.return_value.close.assert_called_once()
 
     def test_compact_settings_scrollbar_thumb_clears_the_resize_edge(self):
         self.window.resize(590, 430)

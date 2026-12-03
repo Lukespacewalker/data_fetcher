@@ -325,6 +325,7 @@ class ExportJob(QObject):
         self.completed.emit(state, detail)
 
     def export(self) -> tuple[str, str]:
+        from mysql.connector.errors import NotSupportedError
         from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
         from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError
@@ -345,7 +346,12 @@ class ExportJob(QObject):
         except HealthInsightValueError as error:
             return "error", f"ข้อมูลแถว {error.row} ในคอลัมน์ {error.field} ไม่ตรงกับชนิดข้อมูลของ HealthInsight"
         except DBAPIError as error:
-            if getattr(error.orig, "errno", None) in {1044, 1045, 1049, 2002, 2003, 2005, 2006, 2013, 2055}:
+            original = error.orig
+            if isinstance(original, NotSupportedError):
+                message = original.msg or ""
+                if message.startswith("Authentication plugin '") and message.endswith("' is not supported"):
+                    return "error", "โปรแกรมรุ่นนี้ไม่รองรับวิธียืนยันตัวตนที่บัญชี MySQL ใช้"
+            if getattr(original, "errno", None) in {1044, 1045, 1049, 2002, 2003, 2005, 2006, 2013, 2055}:
                 return "error", "เชื่อมต่อ MySQL ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่าการเชื่อมต่อ"
             return "error", "อ่านข้อมูลจาก HosXP ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อและสิทธิ์การอ่านฐานข้อมูล"
         except SQLAlchemyError:

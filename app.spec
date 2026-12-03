@@ -34,7 +34,14 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[*templates, (str(app_icon), "icons"), (str(root / "icons" / "quack-honk.png"), "icons")],
-    hiddenimports=["mysql.connector", "mysql.connector.locales.eng.client_error"],
+    hiddenimports=[
+        "mysql.connector",
+        "mysql.connector.locales.eng.client_error",
+        # Connector/Python imports the password plugin negotiated with the server.
+        "mysql.connector.plugins.caching_sha2_password",
+        "mysql.connector.plugins.mysql_native_password",
+        "mysql.connector.plugins.sha256_password",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
