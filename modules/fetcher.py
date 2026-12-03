@@ -13,7 +13,7 @@ from openpyxl.utils.exceptions import IllegalCharacterError
 from PySide6.QtCore import QDate
 from sqlalchemy import URL, bindparam, create_engine, text
 
-from modules.lab_mapping import LabItem, LabMappingError
+from modules.lab_mapping import LabItem, LabMappingError, lab_item_name_key
 
 
 class NoMatchesError(Exception):
@@ -312,9 +312,8 @@ class Fetcher:
             value = str(result)
             if not value.strip():
                 continue
-            expected_name = "".join(item.name.casefold().replace("-", "").split())
-            actual_name = "".join(str(name).casefold().replace("-", "").split())
-            if actual_name != expected_name:
+            actual_name = lab_item_name_key(name) if isinstance(name, str) else ""
+            if not actual_name or actual_name != lab_item_name_key(item.name):
                 raise LabMappingError(f"ชื่อรายการตรวจของ {item.field} ไม่ตรงกับ lab-mapping.json")
             values.append((vn, item.field, value))
 

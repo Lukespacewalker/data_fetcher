@@ -25,6 +25,10 @@ class LabItem:
     name: str
 
 
+def lab_item_name_key(name: str) -> str:
+    return "".join(name.casefold().replace("-", "").split())
+
+
 def _unique_object(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -52,7 +56,7 @@ def read_lab_mapping(path: Path, reserved_codes: Collection[int]) -> dict[str, L
         code, name = item["code"], item["name"]
         if not (
             isinstance(code, str) and code.isascii() and code.isdecimal() and code.strip("0")
-            and isinstance(name, str) and name.strip()
+            and isinstance(name, str) and lab_item_name_key(name)
         ):
             raise LabMappingError(f"รหัสและชื่อรายการตรวจของ {field} ใน lab-mapping.json ไม่ถูกต้อง")
         if code in reserved or code in mapping:

@@ -165,7 +165,8 @@ class ExportTests(unittest.TestCase):
             workbook.close()
 
         previous = path.read_bytes()
-        for name, message in (("Other test", "ชื่อรายการตรวจ"), ("Stool test", "มากกว่าหนึ่งค่า")):
+        for name, message in (("Other test", "ชื่อรายการตรวจ"), (None, "ชื่อรายการตรวจ"),
+                              ("Stool test", "มากกว่าหนึ่งค่า")):
             with self.subTest(name=name):
                 with self.fetcher.engine.begin() as conn:
                     conn.exec_driver_sql("INSERT INTO lab_order VALUES (1, 7020, ?, 'Distinct sample')", (name,))
@@ -181,6 +182,7 @@ class ExportTests(unittest.TestCase):
         for payload in (
             '{"Unknown": {"code": "7020", "name": "Other"}}',
             '{"Stool-OccultBlood": {"code": "981", "name": "Already assigned"}}',
+            '{"Stool-OccultBlood": {"code": "7020", "name": " - "}}',
             '{"Stool-OccultBlood": {"code": "7020", "code": "7021", "name": "Repeated key"}}',
             '{"Stool-OccultBlood": {"code": "7020", "name": "First"}, "Sero-AntiHBs": {"code": "7020", "name": "Second"}}',
         ):
