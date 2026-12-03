@@ -34,6 +34,7 @@ from modules.healthinsight_template import (
     install_template,
     read_template,
 )
+from modules.lab_mapping import LAB_MAPPING_NAME, LabMappingError, read_lab_mapping
 from modules.settings import ConnectionSettings
 from modules.version import VERSION
 from modules.windows_backdrop import (
@@ -306,7 +307,7 @@ class TemplateControls(QFrame):
 class ExportJob(QObject):
     completed = Signal(str, str)
 
-    def __init__(self, settings, template, complaint, start, end, output_dir):
+    def __init__(self, settings, template, complaint, start, end, output_dir, *, lab_mapping_path=None):
         super().__init__()
         self.settings = settings
         self.template = template
@@ -314,6 +315,7 @@ class ExportJob(QObject):
         self.start = start
         self.end = end
         self.output_dir = output_dir
+        self.lab_mapping_path = lab_mapping_path
 
     @Slot()
     def run(self):
@@ -328,19 +330,25 @@ class ExportJob(QObject):
         from mysql.connector.errors import NotSupportedError
         from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-        from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError
+        from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError, lab_dict
 
         settings = self.settings
         fetcher = None
         try:
+            lab_mapping = read_lab_mapping(self.lab_mapping_path, lab_dict.keys()) if self.lab_mapping_path else {}
             fetcher = Fetcher(
-                settings.username, settings.password, settings.mysqlAddress, settings.port, settings.database
+                settings.username, settings.password, settings.mysqlAddress, settings.port, settings.database,
+                lab_mapping=lab_mapping,
             )
             try:
                 fetcher.change_template(self.template)
+            except LabMappingError:
+                raise
             except Exception:
                 return "error", "อ่านเทมเพลตไม่ได้ กรุณาตรวจสอบว่าเป็นไฟล์ .xlsx ที่เปิดได้"
             name = fetcher.get_data(self.complaint, self.start, self.end, output_dir=self.output_dir)
+        except LabMappingError as error:
+            return "error", str(error)
         except NoMatchesError:
             return "warning", "ลองปรับอาการสำคัญหรือช่วงวันที่แล้วค้นหาอีกครั้ง"
         except HealthInsightValueError as error:
@@ -668,6 +676,7 @@ class ExportPage(QWidget):
             settings, template, self.complaint.text(),
             self.start_date.date(), self.end_date.date() if self.limit_dates.isChecked() else None,
             self.output_dir,
+            lab_mapping_path=self.connection.settings_path.with_name(LAB_MAPPING_NAME),
         )
         self._job.moveToThread(self._thread)
         self._thread.started.connect(self._job.run)

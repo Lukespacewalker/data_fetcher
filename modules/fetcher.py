@@ -13,6 +13,8 @@ from openpyxl.utils.exceptions import IllegalCharacterError
 from PySide6.QtCore import QDate
 from sqlalchemy import URL, bindparam, create_engine, text
 
+from modules.lab_mapping import LabItem, LabMappingError
+
 
 class NoMatchesError(Exception):
     """The selected complaint and dates returned no visits."""
@@ -97,7 +99,10 @@ lab_dict = {
 
 
 class Fetcher:
-    def __init__(self, username: str, password: str, address: str, port: str | int, database_name: str):
+    def __init__(
+        self, username: str, password: str, address: str, port: str | int, database_name: str,
+        *, lab_mapping: dict[str, LabItem] | None = None,
+    ):
         url = URL.create(
             "mysql+mysqlconnector",
             username=username,
@@ -109,6 +114,7 @@ class Fetcher:
         self.engine = create_engine(url, connect_args={"connection_timeout": 10})
         self.has_gotten_key = False
         self._healthinsight_template = None
+        self.lab_mapping = lab_mapping or {}
 
     def getkey(self):
         smoking_query = '''
@@ -147,6 +153,9 @@ class Fetcher:
                 or data_types.get("VisitNumber") != "Text"
             ):
                 raise ValueError("HealthInsight Data headers do not match the dictionary")
+            for item in self.lab_mapping.values():
+                if data_types.get(item.field) != "Text":
+                    raise LabMappingError(f"เทมเพลต HealthInsight ต้องมีช่องข้อความ {item.field}")
         finally:
             workbook.close()
         self._healthinsight_template = template
@@ -185,7 +194,7 @@ class Fetcher:
             self.getkey()
             self.has_gotten_key = True
 
-        lab_df = self.call_database('''
+        lab_results = self.call_database('''
             SELECT OPD.vn,LO.lab_items_code,LO.lab_items_name_ref,LO.lab_order_result FROM opdscreen OPD
                 LEFT JOIN lab_head LH ON LH.vn = OPD.vn
                 INNER JOIN lab_order LO ON LO.lab_order_number = LH.lab_order_number
@@ -198,7 +207,7 @@ class Fetcher:
         ''', {"hns": main_df["hn"].unique().tolist()}, expanding="hns")
 
         lab_order = {code: index for index, code in enumerate(lab_dict)}
-        lab_df = lab_df.loc[lab_df["lab_items_code"].isin(lab_dict)].sort_values(
+        lab_df = lab_results.loc[lab_results["lab_items_code"].isin(lab_dict)].sort_values(
             by="lab_items_code", key=lambda codes: codes.map(lab_order), kind="stable",
         )
         lab_df["lab_items_code"] = lab_df["lab_items_code"].map(lab_dict)
@@ -221,6 +230,10 @@ class Fetcher:
             main_df = main_df.merge(lab_df, on="vn", how="left")
 
         main_df = main_df.groupby("hn", as_index=False).first()
+        if self.lab_mapping and self._healthinsight_template is not None:
+            supplement = self.supplemental_labs(lab_results, main_df["vn"])
+            if not supplement.empty:
+                main_df = main_df.merge(supplement, on="vn", how="left", validate="one_to_one")
 
         missing_xray_hns = main_df.loc[main_df["report_text"].isna(), "hn"].tolist()
         if missing_xray_hns:
@@ -283,6 +296,33 @@ class Fetcher:
                 main_df["UA-Sq.Epi"] = epi.mask(main_df["UA-Color"].notna() & epi.isna(), "-")
 
         return main_df.astype(object).where(main_df.notna(), "")
+
+    def supplemental_labs(self, results: pd.DataFrame, visits: pd.Series) -> pd.DataFrame:
+        rows = results.loc[results["vn"].isin(visits)].copy()
+        # Driver results can be integer IDs or text IDs with leading zeros.
+        codes = rows["lab_items_code"].map(
+            lambda value: str(value).removesuffix(".0") if isinstance(value, float) else str(value).strip()
+        )
+        rows["item"] = codes.map(self.lab_mapping)
+        rows = rows.loc[rows["item"].notna() & rows["lab_order_result"].notna()]
+        values = []
+        for vn, name, result, item in rows[["vn", "lab_items_name_ref", "lab_order_result", "item"]].itertuples(
+            index=False, name=None
+        ):
+            value = str(result)
+            if not value.strip():
+                continue
+            expected_name = "".join(item.name.casefold().replace("-", "").split())
+            actual_name = "".join(str(name).casefold().replace("-", "").split())
+            if actual_name != expected_name:
+                raise LabMappingError(f"ชื่อรายการตรวจของ {item.field} ไม่ตรงกับ lab-mapping.json")
+            values.append((vn, item.field, value))
+
+        labs = pd.DataFrame(values, columns=["vn", "field", "result"]).drop_duplicates()
+        conflicts = labs.loc[labs.duplicated(["vn", "field"]), "field"]
+        if not conflicts.empty:
+            raise LabMappingError(f"พบผลแล็บ {conflicts.iloc[0]} มากกว่าหนึ่งค่าใน visit เดียวกัน")
+        return labs.pivot(index="vn", columns="field", values="result")
 
     def _write_healthinsight(self, output: pd.DataFrame, path: Path):
         columns = self._healthinsight_columns

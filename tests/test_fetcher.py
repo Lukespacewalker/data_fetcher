@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import date, datetime
 from io import BytesIO
@@ -11,13 +12,15 @@ from openpyxl.styles import Font
 from PySide6.QtCore import QDate
 from sqlalchemy import create_engine
 
-from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError
+from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError, lab_dict
+from modules.lab_mapping import LabMappingError, read_lab_mapping
 
 
 class SQLiteFetcher(Fetcher):
     def __init__(self):
         self.engine = create_engine("sqlite://")
         self.has_gotten_key = False
+        self.lab_mapping = {}
 
     def call_database(self, sql, params=None, *, expanding=None):
         # SQLite uses a different separator syntax for the same aggregate.
@@ -113,6 +116,78 @@ class ExportTests(unittest.TestCase):
         with self.assertRaises(NoMatchesError):
             self.fetcher.get_data("absent", self.start, self.end, output_dir=self.output_dir)
         self.assertFalse(self.output_dir.exists())
+
+    def test_local_mapping_uses_reported_text_from_the_selected_visit(self):
+        mapping_file = self.output_dir.parent / "lab-mapping.json"
+        mapping_file.write_text(json.dumps({
+            "Stool-OccultBlood": {"code": "7020", "name": "Stool test"},
+            "Sero-AntiHBs": {"code": "0073", "name": "Antibody test"},
+        }), encoding="utf-8")
+        with self.fetcher.engine.begin() as conn:
+            conn.connection.driver_connection.executescript("""
+                INSERT INTO opdscreen (hn, vn, vstdate, bw, cc)
+                    VALUES ('00A2', 'V-004', '2026-11-20', 60, 'sample''s visit');
+                INSERT INTO lab_head VALUES ('V-004', 2);
+                INSERT INTO lab_order VALUES
+                    (1, 7020, 'Stool test', 'Qualitative sample'),
+                    (1, '7020', 'STOOL-TEST', 'Qualitative sample'),
+                    (1, '0073', 'Antibody test', '< 5.0 mIU/mL'),
+                    (1, 73, 'Antibody test', 'Other code'),
+                    (1, 7020, 'Stool test', '  '),
+                    (1, 7020, 'Stool test', NULL),
+                    (2, 7020, 'Stool test', 'Other visit'),
+                    (2, 7020, 'Other name', 'Other result');
+            """)
+        template = Path(__file__).resolve().parents[1] / "templates" / "HealthInsight.xlsx"
+        self.fetcher.change_template(template)
+        name = self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
+        path = self.output_dir / name
+        unmapped = pd.read_excel(path, dtype=str).set_index("VisitNumber")
+        self.assertTrue(unmapped["Stool-OccultBlood"].isna().all())
+
+        self.fetcher.lab_mapping = read_lab_mapping(mapping_file, lab_dict.keys())
+        self.fetcher.change_template(template)
+        self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
+        workbook = load_workbook(path)
+        try:
+            data = workbook["Data"]
+            columns = {cell.value: cell.column for cell in data[1]}
+            visits = {data.cell(row, columns["VisitNumber"]).value: row for row in (2, 3)}
+            self.assertEqual(set(visits), {"V-001", "V-002"})
+            selected = visits["V-002"]
+            for field, expected in (("Stool-OccultBlood", "Qualitative sample"), ("Sero-AntiHBs", "< 5.0 mIU/mL")):
+                cell = data.cell(selected, columns[field])
+                self.assertEqual((cell.value, cell.data_type), (expected, "s"))
+                self.assertIsNone(data.cell(visits["V-001"], columns[field]).value)
+            self.assertIsNone(data.cell(selected, columns["Sero-AntiHAVIgG"]).value)
+            self.assertEqual(data.cell(selected, columns["Lipid-LDL"]).value, 95)
+        finally:
+            workbook.close()
+
+        previous = path.read_bytes()
+        for name, message in (("Other test", "ชื่อรายการตรวจ"), ("Stool test", "มากกว่าหนึ่งค่า")):
+            with self.subTest(name=name):
+                with self.fetcher.engine.begin() as conn:
+                    conn.exec_driver_sql("INSERT INTO lab_order VALUES (1, 7020, ?, 'Distinct sample')", (name,))
+                with self.assertRaisesRegex(LabMappingError, message):
+                    self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
+                self.assertEqual(path.read_bytes(), previous)
+                with self.fetcher.engine.begin() as conn:
+                    conn.exec_driver_sql("DELETE FROM lab_order WHERE lab_order_result = 'Distinct sample'")
+
+    def test_local_mapping_rejects_unknown_fields_and_duplicate_codes(self):
+        path = self.output_dir.parent / "lab-mapping.json"
+        self.assertEqual(read_lab_mapping(path, lab_dict.keys()), {})
+        for payload in (
+            '{"Unknown": {"code": "7020", "name": "Other"}}',
+            '{"Stool-OccultBlood": {"code": "981", "name": "Already assigned"}}',
+            '{"Stool-OccultBlood": {"code": "7020", "code": "7021", "name": "Repeated key"}}',
+            '{"Stool-OccultBlood": {"code": "7020", "name": "First"}, "Sero-AntiHBs": {"code": "7020", "name": "Second"}}',
+        ):
+            with self.subTest(payload=payload):
+                path.write_text(payload, encoding="utf-8")
+                with self.assertRaises(LabMappingError):
+                    read_lab_mapping(path, lab_dict.keys())
 
     def test_failed_export_leaves_the_previous_workbook_intact(self):
         filename = self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
