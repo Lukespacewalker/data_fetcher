@@ -229,6 +229,7 @@ class HealthInsightExportTests(unittest.TestCase):
         "HX-Allergy": "Text",
         "Image-ChestXray": "Text",
         "Department": "Text",
+        "CBC-WBCCount": "Number",
     }
 
     def setUp(self):
@@ -303,11 +304,15 @@ class HealthInsightExportTests(unittest.TestCase):
         self.assertEqual(list(exported["Data Dictionary"].values), list(original["Data Dictionary"].values))
         self.assertTrue(exported["Data Dictionary"]["B2"].font.italic)
 
-    def test_unknown_gender_and_qualified_number_fail_without_disclosing_values(self):
+    def test_invalid_gender_and_unsupported_comparisons_preserve_previous_workbook(self):
         self.fetcher.change_template(self.template())
         workbook = self.export()
         previous = workbook.read_bytes()
-        for field, invalid in (("Gender", "9"), ("Lipid-LDL", "<95")):
+        for field, invalid in (
+            ("Gender", "9"), ("Gender", ">1"), ("Lipid-LDL", "<=95"), ("Lipid-LDL", "≥95"),
+            ("Lipid-LDL", "<95 mg/dL"), ("Lipid-LDL", ">1e-29"),
+            ("Lipid-LDL", ">79228162514264337593543950336"), ("Lipid-LDL", ">0.12345678901234567890123456789"),
+        ):
             invalid_source = self.source.copy()
             invalid_source.at[0, field] = invalid
             with self.subTest(field=field), patch.object(self, "source", invalid_source):
@@ -317,6 +322,39 @@ class HealthInsightExportTests(unittest.TestCase):
                 self.assertNotIn(invalid, str(raised.exception))
                 self.assertEqual(workbook.read_bytes(), previous)
                 self.assertEqual(list(self.output_dir.iterdir()), [workbook])
+
+    def test_writes_grouped_and_decimal_lab_results_as_excel_numbers(self):
+        self.fetcher.change_template(self.template())
+        self.source["CBC-WBCCount"] = ["6,850.25", "12.5"]
+        self.source.loc[1, "Lipid-LDL"] = "1,234"
+        workbook = load_workbook(self.export())
+        try:
+            data = workbook["Data"]
+            cells = [(data["N2"], 12.5), (data["N3"], 6850.25), (data["J2"], 1234)]
+            for cell, expected in cells:
+                self.assertEqual((cell.value, cell.data_type), (expected, "n"))
+        finally:
+            workbook.close()
+
+        previous = next(self.output_dir.iterdir()).read_bytes()
+        for malformed in ("68,50", "6,85.25", "6.850,25", "0,123"):
+            with self.subTest(malformed=malformed):
+                self.source.loc[0, "CBC-WBCCount"] = malformed
+                with self.assertRaises(HealthInsightValueError):
+                    self.export()
+                self.assertEqual(next(self.output_dir.iterdir()).read_bytes(), previous)
+
+    def test_writes_strict_lab_comparisons_as_explicit_excel_text(self):
+        self.fetcher.change_template(self.template())
+        self.source["CBC-WBCCount"] = ["> 6,850.25", "< .5"]
+        self.source.loc[0, "Lipid-LDL"] = "<9.5e1"
+        workbook = load_workbook(self.export())
+        try:
+            data = workbook["Data"]
+            for address, expected in (("N2", "<0.5"), ("N3", ">6850.25"), ("J3", "<95")):
+                self.assertEqual((data[address].value, data[address].data_type), (expected, "s"))
+        finally:
+            workbook.close()
 
     def test_template_must_be_blank_below_its_headers(self):
         with self.assertRaisesRegex(ValueError, "must be blank"):

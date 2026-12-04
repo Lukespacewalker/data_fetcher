@@ -16,6 +16,11 @@ from sqlalchemy import URL, bindparam, create_engine, text
 from modules.lab_mapping import LabItem, LabMappingError, lab_item_name_key
 
 
+_GROUPED_NUMBER = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+_NUMBER_LITERAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_MAX_HEALTHINSIGHT_DECIMAL = Decimal("79228162514264337593543950335")
+
+
 class NoMatchesError(Exception):
     """The selected complaint and dates returned no visits."""
 
@@ -25,6 +30,21 @@ class HealthInsightValueError(ValueError):
         self.field = field
         self.row = row
         super().__init__(f"Invalid HealthInsight value in {field}, Excel row {row}")
+
+
+def _healthinsight_limit(number: Decimal) -> str:
+    # HealthInsight parses Excel comparison text as a .NET decimal.
+    if number.is_zero():
+        return "0"
+    if number.adjusted() < -28 or number.copy_abs() > _MAX_HEALTHINSIGHT_DECIMAL:
+        raise ValueError("HealthInsight decimal limit exceeded")
+    bound = format(number, "f")
+    if "." in bound:
+        bound = bound.rstrip("0").rstrip(".")
+    digits, _, fraction = bound.lstrip("-").partition(".")
+    if len(fraction) > 28 or Decimal(digits + fraction) > _MAX_HEALTHINSIGHT_DECIMAL:
+        raise ValueError("HealthInsight cannot store the exact comparison bound")
+    return bound
 
 
 def _healthinsight_value(field: str, data_type: str, value):
@@ -42,9 +62,19 @@ def _healthinsight_value(field: str, data_type: str, value):
         return text_value
 
     if data_type == "Number":
-        number = Decimal(str(value).strip())
+        number_text = str(value).strip()
+        qualifier = ""
+        if number_text.startswith(("<", ">")):
+            qualifier, number_text = number_text[0], number_text[1:].strip()
+        if _GROUPED_NUMBER.fullmatch(number_text):
+            number_text = number_text.replace(",", "")
+        if qualifier and not _NUMBER_LITERAL.fullmatch(number_text):
+            raise ValueError("Invalid HealthInsight comparison bound")
+        number = Decimal(number_text)
         if not isfinite(number):
             raise ValueError("Excel number must be finite")
+        if qualifier:
+            return qualifier + _healthinsight_limit(number)
         return number
 
     if data_type in {"Date (YYYY-MM-DD)", "Date/Time"}:
@@ -342,7 +372,7 @@ class Fetcher:
                         if converted is None:
                             continue
                         cell = data.cell(row=row, column=column, value=converted)
-                        if data_type == "Text":
+                        if isinstance(converted, str):
                             cell.data_type = "s"
                         elif data_type == "Date (YYYY-MM-DD)":
                             cell.number_format = "yyyy-mm-dd"
