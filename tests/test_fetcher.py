@@ -337,7 +337,7 @@ class HealthInsightExportTests(unittest.TestCase):
             workbook.close()
 
         previous = next(self.output_dir.iterdir()).read_bytes()
-        for malformed in ("68,50", "6,85.25", "6.850,25", "0,123"):
+        for malformed in ("68,50", "6,85.25", "6.850,25", "0,123", "1,000e-500", "1e-29", "1,000e26"):
             with self.subTest(malformed=malformed):
                 self.source.loc[0, "CBC-WBCCount"] = malformed
                 with self.assertRaises(HealthInsightValueError):

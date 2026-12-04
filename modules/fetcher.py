@@ -2,7 +2,6 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
-from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -71,10 +70,13 @@ def _healthinsight_value(field: str, data_type: str, value):
         if qualifier and not _NUMBER_LITERAL.fullmatch(number_text):
             raise ValueError("Invalid HealthInsight comparison bound")
         number = Decimal(number_text)
-        if not isfinite(number):
+        if not number.is_finite():
             raise ValueError("Excel number must be finite")
         if qualifier:
             return qualifier + _healthinsight_limit(number)
+        # HealthInsight converts Excel's double-precision number to a .NET decimal.
+        if number and (number.adjusted() < -28 or abs(float(number)) >= float(_MAX_HEALTHINSIGHT_DECIMAL)):
+            raise ValueError("Excel number exceeds the range HealthInsight can import")
         return number
 
     if data_type in {"Date (YYYY-MM-DD)", "Date/Time"}:
