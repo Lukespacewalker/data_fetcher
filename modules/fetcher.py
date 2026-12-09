@@ -18,6 +18,7 @@ from modules.lab_mapping import LabItem, LabMappingError, lab_item_name_key
 _GROUPED_NUMBER = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 _NUMBER_LITERAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _MAX_HEALTHINSIGHT_DECIMAL = Decimal("79228162514264337593543950335")
+_SPECIFIC_GRAVITY = "UA-Sp.gr"
 
 
 class NoMatchesError(Exception):
@@ -69,6 +70,8 @@ def _healthinsight_value(field: str, data_type: str, value):
             number_text = number_text.replace(",", "")
         if qualifier and not _NUMBER_LITERAL.fullmatch(number_text):
             raise ValueError("Invalid HealthInsight comparison bound")
+        if field == _SPECIFIC_GRAVITY and not _NUMBER_LITERAL.fullmatch(number_text):
+            raise ValueError("Invalid specific gravity number")
         number = Decimal(number_text)
         if not number.is_finite():
             raise ValueError("Excel number must be finite")
@@ -77,6 +80,9 @@ def _healthinsight_value(field: str, data_type: str, value):
         # HealthInsight converts Excel's double-precision number to a .NET decimal.
         if number and (number.adjusted() < -28 or abs(float(number)) >= float(_MAX_HEALTHINSIGHT_DECIMAL)):
             raise ValueError("Excel number exceeds the range HealthInsight can import")
+        if field == _SPECIFIC_GRAVITY:
+            # Discard binary tails beyond Excel's 15 significant digits before exporting.
+            return Decimal(format(number, ".15g"))
         return number
 
     if data_type in {"Date (YYYY-MM-DD)", "Date/Time"}:
@@ -86,6 +92,13 @@ def _healthinsight_value(field: str, data_type: str, value):
         return stamp.date() if data_type == "Date (YYYY-MM-DD)" and isinstance(stamp, datetime) else stamp
 
     raise ValueError("Unsupported HealthInsight data type")
+
+
+def _legacy_specific_gravity(value):
+    try:
+        return _healthinsight_value(_SPECIFIC_GRAVITY, "Number", value)
+    except (InvalidOperation, ValueError):
+        return value
 
 
 lab_dict = {
@@ -101,7 +114,7 @@ lab_dict = {
     969: "CBC-Neutrophils",
     1035: "CBC-RBCMorphology",
     1139: "UA-Color",
-    1145: "UA-Sp.gr",
+    1145: _SPECIFIC_GRAVITY,
     1156: "UA-Glucose",
     1576: "UA-Protein",
     1152: "UA-Ph",
@@ -389,7 +402,8 @@ class Fetcher:
     def _write_legacy(self, output: pd.DataFrame, path: Path):
         out = self.template.reindex(self.template.index.union(output.index))
         for col in output.columns:
-            out[col] = output[col]
+            values = output[col]
+            out[col] = values.map(_legacy_specific_gravity) if col == _SPECIFIC_GRAVITY else values
         out.insert(0, "cc", out.pop("cc"))
         out.sort_values(by="VisitNumber").to_excel(path, engine="openpyxl")
 

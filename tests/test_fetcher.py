@@ -1,10 +1,13 @@
 import json
 import unittest
 from datetime import date, datetime
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pandas as pd
 from openpyxl import Workbook, load_workbook
@@ -14,6 +17,13 @@ from sqlalchemy import create_engine
 
 from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError, lab_dict
 from modules.lab_mapping import LabMappingError, read_lab_mapping
+
+
+def excel_number_xml(path, address):
+    with ZipFile(path) as archive:
+        sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+    cell = sheet.find(f".//{{*}}c[@r='{address}']")
+    return cell.findtext("{*}v") if cell is not None and cell.get("t") == "n" else None
 
 
 class SQLiteFetcher(Fetcher):
@@ -88,6 +98,40 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(result["Lipid-LDL"].tolist(), ["", "95"])
         self.assertEqual(result["UA-Sq.Epi"].tolist(), ["", "1-2"])
         self.assertEqual(result["Template-only"].tolist(), ["", "keep this"])
+
+    def test_legacy_export_normalizes_numeric_specific_gravity_and_retains_unparsed_values(self):
+        with self.fetcher.engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO lab_order VALUES (1, 1145, 'Specific gravity', 1.015)")
+
+        for result, expected, cell_type in (
+            ("1.015", 1.015, "n"),
+            (1.015, 1.015, "n"),
+            ("1.0149999999999999", 1.015, "n"),
+            ("1.010", 1.01, "n"),
+            ("1.0151", 1.0151, "n"),
+            ("<1.0149999999999999", "<1.0149999999999999", "s"),
+            ("N/A", "N/A", "s"),
+        ):
+            with self.subTest(result=result):
+                with self.fetcher.engine.begin() as conn:
+                    conn.exec_driver_sql(
+                        "UPDATE lab_order SET lab_order_result = ? WHERE lab_items_code = 1145", (result,)
+                    )
+                name = self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
+                path = self.output_dir / name
+                workbook = load_workbook(path)
+                try:
+                    data = workbook.active
+                    columns = {cell.value: cell.column for cell in data[1]}
+                    gravity = data.cell(3, columns["UA-Sp.gr"])
+                    ldl = data.cell(3, columns["Lipid-LDL"])
+                    self.assertEqual((gravity.value, gravity.data_type), (expected, cell_type))
+                    if expected == 1.015:
+                        self.assertEqual(excel_number_xml(path, gravity.coordinate), "1.015")
+                    self.assertIsNone(data.cell(2, columns["UA-Sp.gr"]).value)
+                    self.assertEqual((ldl.value, ldl.data_type), (95, "n"))
+                finally:
+                    workbook.close()
 
     def test_omitting_end_date_preserves_open_ended_search(self):
         filename = self.fetcher.get_data("sample's", QDate(2026, 11, 21), output_dir=self.output_dir)
@@ -230,6 +274,7 @@ class HealthInsightExportTests(unittest.TestCase):
         "Image-ChestXray": "Text",
         "Department": "Text",
         "CBC-WBCCount": "Number",
+        "UA-Sp.gr": "Number",
     }
 
     def setUp(self):
@@ -343,6 +388,40 @@ class HealthInsightExportTests(unittest.TestCase):
                 with self.assertRaises(HealthInsightValueError):
                     self.export()
                 self.assertEqual(next(self.output_dir.iterdir()).read_bytes(), previous)
+
+    def test_specific_gravity_preserves_numeric_cells_and_exact_comparison_bounds(self):
+        self.fetcher.change_template(self.template())
+        cases = [
+            ("1.015", 1.015, "n"),
+            (1.015, 1.015, "n"),
+            (Decimal("1.015"), 1.015, "n"),
+            ("1.0149999999999999", 1.015, "n"),
+            ("1.010", 1.01, "n"),
+            ("1.0151", 1.0151, "n"),
+            ("<1.0149999999999999", "<1.0149999999999999", "s"),
+            ("1.234e-28", 1.234e-28, "n"),
+            (None, None, "n"),
+        ]
+        self.source = pd.DataFrame({
+            "VisitNumber": [f"{index:04d}" for index in range(len(cases))],
+            "UA-Sp.gr": [result for result, _, _ in cases],
+            "Lipid-LDL": ["95.5"] * len(cases),
+        })
+        path = self.export()
+        workbook = load_workbook(path)
+        try:
+            data = workbook["Data"]
+            columns = {cell.value: cell.column for cell in data[1]}
+            for row, (_, expected, cell_type) in enumerate(cases, start=2):
+                with self.subTest(row=row):
+                    gravity = data.cell(row, columns["UA-Sp.gr"])
+                    self.assertEqual((gravity.value, gravity.data_type), (expected, cell_type))
+                    if expected == 1.015:
+                        self.assertEqual(excel_number_xml(path, gravity.coordinate), "1.015")
+            other = data.cell(2, columns["Lipid-LDL"])
+            self.assertEqual((other.value, other.data_type), (95.5, "n"))
+        finally:
+            workbook.close()
 
     def test_writes_strict_lab_comparisons_as_explicit_excel_text(self):
         self.fetcher.change_template(self.template())
