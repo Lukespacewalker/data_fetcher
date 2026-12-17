@@ -15,7 +15,7 @@ from openpyxl.styles import Font
 from PySide6.QtCore import QDate
 from sqlalchemy import create_engine
 
-from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError, lab_dict
+from modules.fetcher import Fetcher, NoMatchesError, lab_dict
 from modules.lab_mapping import LabMappingError, read_lab_mapping
 
 
@@ -236,7 +236,7 @@ class ExportTests(unittest.TestCase):
                     read_lab_mapping(path, lab_dict.keys())
 
     def test_healthinsight_preserves_uncalculated_ldl_as_a_note(self):
-        note = "ไตรกลีเซอไรด์เกิน 400 mg/dL ไม่สามารถคำนวณ LDL ได้"
+        note = "ไม่คำนวณค่า TG มากกว่า 400"
         with self.fetcher.engine.begin() as conn:
             conn.exec_driver_sql("INSERT INTO lab_head VALUES ('V-001', 3)")
             conn.exec_driver_sql("UPDATE lab_order SET lab_order_result = ? WHERE lab_items_code = 879", (note,))
@@ -245,8 +245,9 @@ class ExportTests(unittest.TestCase):
 
         template = Path(__file__).resolve().parents[1] / "templates" / "HealthInsight.xlsx"
         self.fetcher.change_template(template)
-        filename = self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
-        workbook = load_workbook(self.output_dir / filename)
+        result = self.fetcher.export_data("sample's", self.start, self.end, output_dir=self.output_dir)
+        self.assertEqual(result.issue_count, 1)
+        workbook = load_workbook(self.output_dir / result.filename)
         try:
             data = workbook["Data"]
             columns = {cell.value: cell.column for cell in data[1]}
@@ -255,6 +256,10 @@ class ExportTests(unittest.TestCase):
             calculated = data.cell(2, columns["Lipid-LDL"])
             self.assertIsNone(calculated.value)
             self.assertEqual(calculated.comment.text, note)
+            self.assertEqual(
+                list(workbook["Import Issues"].values)[1],
+                (2, calculated.coordinate, "Lipid-LDL", note, "HOSxP แจ้งว่าคำนวณ LDL ไม่ได้"),
+            )
             self.assertEqual(data.cell(3, columns["VisitNumber"]).value, "V-002")
             direct = data.cell(3, columns["Lipid-LDL"])
             self.assertEqual((direct.value, direct.data_type), (95, "n"))
@@ -338,9 +343,11 @@ class HealthInsightExportTests(unittest.TestCase):
         return stream.getvalue()
 
     def export(self):
+        return self.output_dir / self.export_result().filename
+
+    def export_result(self):
         with patch.object(self.fetcher, "main", return_value=self.source):
-            name = self.fetcher.get_data("Example", self.start, output_dir=self.output_dir)
-        return self.output_dir / name
+            return self.fetcher.export_data("Example", self.start, output_dir=self.output_dir)
 
     def test_writes_only_declared_fields_using_excel_types_and_preserves_dictionary(self):
         template = self.template()
@@ -376,25 +383,66 @@ class HealthInsightExportTests(unittest.TestCase):
         self.assertEqual(list(exported["Data Dictionary"].values), list(original["Data Dictionary"].values))
         self.assertTrue(exported["Data Dictionary"]["B2"].font.italic)
 
-    def test_invalid_gender_and_unsupported_comparisons_preserve_previous_workbook(self):
+    def test_reports_invalid_cells_without_dropping_other_values(self):
         self.fetcher.change_template(self.template())
-        workbook = self.export()
-        previous = workbook.read_bytes()
         for field, invalid in (
             ("Gender", "9"), ("Gender", ">1"), ("Lipid-LDL", "<=95"), ("Lipid-LDL", "≥95"),
             ("Lipid-LDL", "<95 mg/dL"), ("Lipid-LDL", ">1e-29"),
             ("Lipid-LDL", ">79228162514264337593543950336"), ("Lipid-LDL", ">0.12345678901234567890123456789"),
             ("Lipid-LDL", "Direct LDL 137 mg/dL; calculated LDL not calculated because TG > 400 mg/dL"),
+            ("Lipid-LDL", "=1+1"), ("Lipid-LDL", "#N/A"),
         ):
             invalid_source = self.source.copy()
             invalid_source.at[0, field] = invalid
-            with self.subTest(field=field), patch.object(self, "source", invalid_source):
-                with self.assertRaises(HealthInsightValueError) as raised:
-                    self.export()
-                self.assertEqual((raised.exception.field, raised.exception.row), (field, 3))
-                self.assertNotIn(invalid, str(raised.exception))
-                self.assertEqual(workbook.read_bytes(), previous)
-                self.assertEqual(list(self.output_dir.iterdir()), [workbook])
+            with self.subTest(field=field, invalid=invalid), patch.object(self, "source", invalid_source):
+                result = self.export_result()
+                self.assertEqual(result.issue_count, 1)
+                path = self.output_dir / result.filename
+                workbook = load_workbook(path)
+                try:
+                    self.assertEqual(workbook.sheetnames, ["Data", "Data Dictionary", "Import Issues"])
+                    address = "D3" if field == "Gender" else "J3"
+                    self.assertIsNone(workbook["Data"][address].value)
+                    self.assertIsNone(workbook["Data"][address].comment)
+                    self.assertEqual(workbook["Data"]["G3"].value, "0002")
+                    self.assertEqual(workbook["Data"]["I3"].value, 64.25)
+                    issue_sheet = workbook["Import Issues"]
+                    self.assertEqual(list(issue_sheet.values)[1][:4], (3, address, field, invalid))
+                    self.assertEqual(issue_sheet["D2"].data_type, "s")
+                    self.assertIn("Number", issue_sheet["E2"].value)
+                finally:
+                    workbook.close()
+                self.assertEqual(list(self.output_dir.iterdir()), [path])
+
+    def test_reports_multiple_issues_including_invalid_excel_characters(self):
+        self.fetcher.change_template(self.template())
+        self.source.loc[0, "Name"] = "ชื่อ\u0001ตัวอย่าง"
+        self.source["CBC-WBCCount"] = ["6,85.25", "12.5"]
+        result = self.export_result()
+        workbook = load_workbook(self.output_dir / result.filename)
+        try:
+            self.assertEqual(result.issue_count, 2)
+            data = workbook["Data"]
+            self.assertEqual(data["N2"].value, 12.5)
+            self.assertIsNone(data["B3"].value)
+            self.assertIsNone(data["N3"].value)
+            self.assertEqual(data["J3"].value, 95.5)
+            self.assertEqual([row[:4] for row in list(workbook["Import Issues"].values)[1:]], [
+                (3, "B3", "Name", "ชื่อ\\u0001ตัวอย่าง"),
+                (3, "N3", "CBC-WBCCount", "6,85.25"),
+            ])
+        finally:
+            workbook.close()
+
+        self.source.loc[0, "Name"] = "ชื่อ ตัวอย่าง"
+        self.source.loc[0, "CBC-WBCCount"] = "6850.25"
+        clean = self.export_result()
+        self.assertEqual(clean.issue_count, 0)
+        workbook = load_workbook(self.output_dir / clean.filename)
+        try:
+            self.assertEqual(workbook.sheetnames, ["Data", "Data Dictionary"])
+        finally:
+            workbook.close()
 
     def test_writes_grouped_and_decimal_lab_results_as_excel_numbers(self):
         self.fetcher.change_template(self.template())
@@ -409,13 +457,17 @@ class HealthInsightExportTests(unittest.TestCase):
         finally:
             workbook.close()
 
-        previous = next(self.output_dir.iterdir()).read_bytes()
         for malformed in ("68,50", "6,85.25", "6.850,25", "0,123", "1,000e-500", "1e-29", "1,000e26"):
             with self.subTest(malformed=malformed):
                 self.source.loc[0, "CBC-WBCCount"] = malformed
-                with self.assertRaises(HealthInsightValueError):
-                    self.export()
-                self.assertEqual(next(self.output_dir.iterdir()).read_bytes(), previous)
+                result = self.export_result()
+                self.assertEqual(result.issue_count, 1)
+                workbook = load_workbook(self.output_dir / result.filename)
+                try:
+                    self.assertIsNone(workbook["Data"]["N3"].value)
+                    self.assertEqual(workbook["Import Issues"]["D2"].value, malformed)
+                finally:
+                    workbook.close()
 
     def test_specific_gravity_preserves_numeric_cells_and_exact_comparison_bounds(self):
         self.fetcher.change_template(self.template())

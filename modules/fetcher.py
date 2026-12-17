@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
@@ -9,6 +10,8 @@ import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
 from openpyxl.comments import Comment
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import IllegalCharacterError
 from PySide6.QtCore import QDate
 from sqlalchemy import URL, bindparam, create_engine, text
@@ -36,20 +39,46 @@ _LDL_UNAVAILABLE = (
 _LDL_CALCULATION_NOTE = re.compile(
     rf"(?:{_TG_ABOVE_LIMIT}[\s,;:]*)?{_LDL_UNAVAILABLE}"
     rf"(?:\s*(?:[,;:]?\s*(?:เนื่องจาก|เพราะ|due to|because(?: of)?|when)?\s*{_TG_ABOVE_LIMIT}"
-    rf"|\(\s*{_TG_ABOVE_LIMIT}\s*\)))?[.!]?",
+    rf"|\(\s*{_TG_ABOVE_LIMIT}\s*\)))?[.!]?"
+    rf"|ไม่\s*คำนวณ\s*{_TG_ABOVE_LIMIT}[.!]?",
     re.IGNORECASE,
 )
+_INVALID_XLSX_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+_XLSX_TEXT_LIMIT = 32767
+_ISSUE_DETAILS_LIMIT = 1_048_574  # Reserve a row each for the header and overflow notice.
+_ISSUE_WRAP = Alignment(vertical="top", wrap_text=True)
 
 
 class NoMatchesError(Exception):
     """The selected complaint and dates returned no visits."""
 
 
-class HealthInsightValueError(ValueError):
-    def __init__(self, field: str, row: int):
-        self.field = field
-        self.row = row
-        super().__init__(f"Invalid HealthInsight value in {field}, Excel row {row}")
+@dataclass(frozen=True)
+class ExportResult:
+    filename: str
+    issue_count: int
+
+
+def _issue_text(value) -> str:
+    text = _INVALID_XLSX_TEXT.sub(lambda match: f"\\u{ord(match[0]):04X}", str(value))
+    if len(text) > _XLSX_TEXT_LIMIT:
+        indication = " … (ตัดข้อความที่เกินขนาดเซลล์)"
+        return text[:_XLSX_TEXT_LIMIT - len(indication)] + indication
+    return text
+
+
+def _create_import_issues(workbook):
+    sheet = workbook.create_sheet("Import Issues")
+    sheet.append(("แถวใน Data", "เซลล์", "คอลัมน์", "ค่าจาก HOSxP", "เหตุผลที่เว้นว่าง"))
+    sheet.freeze_panes = "A2"
+    sheet.sheet_view.showGridLines = False
+    sheet.row_dimensions[1].height = 23
+    for cell, width in zip(sheet[1], (16, 12, 27, 52, 62), strict=True):
+        sheet.column_dimensions[cell.column_letter].width = width
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="233B50")
+        cell.alignment = Alignment(vertical="center")
+    return sheet
 
 
 def _healthinsight_limit(number: Decimal) -> str:
@@ -77,8 +106,10 @@ def _healthinsight_value(field: str, data_type: str, value):
 
     if data_type == "Text":
         text_value = str(value)
-        if len(text_value) > 32767:
+        if len(text_value) > _XLSX_TEXT_LIMIT:
             raise ValueError("Excel text limit exceeded")
+        if _INVALID_XLSX_TEXT.search(text_value):
+            raise ValueError("Text contains characters Excel cannot store")
         return text_value
 
     if data_type == "Number":
@@ -388,7 +419,7 @@ class Fetcher:
             raise LabMappingError(f"พบผลแล็บ {conflicts.iloc[0]} มากกว่าหนึ่งค่าใน visit เดียวกัน")
         return labs.pivot(index="vn", columns="field", values="result")
 
-    def _write_healthinsight(self, output: pd.DataFrame, path: Path):
+    def _write_healthinsight(self, output: pd.DataFrame, path: Path) -> int:
         columns = self._healthinsight_columns
         fields = output.columns.drop(["cc", "Index"], errors="ignore")
         if not fields.is_unique or not set(fields).issubset(columns):
@@ -397,34 +428,54 @@ class Fetcher:
         bindings = [(field, *columns[field]) for field in fields]
         rows = output.sort_values(by="VisitNumber", kind="stable")[fields].itertuples(index=False, name=None)
         workbook = load_workbook(BytesIO(self._healthinsight_template))
+        issue_count = 0
+        issues = None
         try:
             data = workbook["Data"]
             for row, values in enumerate(rows, start=2):
                 data.cell(row=row, column=columns["Index"][0], value=row - 1)
                 for (field, column, data_type), value in zip(bindings, values):
+                    reason = "HOSxP แจ้งว่าคำนวณ LDL ไม่ได้"
                     try:
                         if (
                             field == _LDL and data_type == "Number" and isinstance(value, str)
                             and _LDL_CALCULATION_NOTE.fullmatch(value.strip())
                         ):
-                            # A missing LDL stays importable while Excel retains the original lab note.
-                            data.cell(row=row, column=column).comment = Comment(value, "HOSxP", width=360)
+                            data.cell(row=row, column=column).comment = Comment(_issue_text(value), "HOSxP", width=360)
+                        else:
+                            converted = _healthinsight_value(field, data_type, value)
+                            if converted is None:
+                                continue
+                            cell = data.cell(row=row, column=column, value=converted)
+                            if isinstance(converted, str):
+                                cell.data_type = "s"
+                            elif data_type == "Date (YYYY-MM-DD)":
+                                cell.number_format = "yyyy-mm-dd"
+                            elif data_type == "Date/Time":
+                                cell.number_format = "yyyy-mm-dd hh:mm:ss"
                             continue
-                        converted = _healthinsight_value(field, data_type, value)
-                        if converted is None:
-                            continue
-                        cell = data.cell(row=row, column=column, value=converted)
-                        if isinstance(converted, str):
-                            cell.data_type = "s"
-                        elif data_type == "Date (YYYY-MM-DD)":
-                            cell.number_format = "yyyy-mm-dd"
-                        elif data_type == "Date/Time":
-                            cell.number_format = "yyyy-mm-dd hh:mm:ss"
-                    except (IllegalCharacterError, InvalidOperation, KeyError, ValueError):
-                        raise HealthInsightValueError(field, row) from None
+                    except (IllegalCharacterError, InvalidOperation, KeyError, OverflowError, ValueError):
+                        reason = f"ค่าต้นทางไม่ตรงกับชนิดข้อมูล {data_type} ของ HealthInsight"
+
+                    issue_count += 1
+                    if issues is None:
+                        issues = _create_import_issues(workbook)
+                    if issue_count <= _ISSUE_DETAILS_LIMIT:
+                        address = f"{get_column_letter(column)}{row}"
+                        issues.append((row, address, field, _issue_text(value), reason))
+                        raw = issues.cell(row=issue_count + 1, column=4)
+                        raw.data_type = "s"
+                        raw.alignment = _ISSUE_WRAP
+                        issues.cell(row=issue_count + 1, column=5).alignment = _ISSUE_WRAP
+            if issues is not None:
+                issues.auto_filter.ref = issues.dimensions
+                if issue_count > _ISSUE_DETAILS_LIMIT:
+                    extra = issue_count - _ISSUE_DETAILS_LIMIT
+                    issues.append((None, None, None, None, f"รายการที่เกินขนาดชีตและไม่ได้แสดงอีก {extra:,} เซลล์"))
             workbook.save(path)
         finally:
             workbook.close()
+        return issue_count
 
     def _write_legacy(self, output: pd.DataFrame, path: Path):
         out = self.template.reindex(self.template.index.union(output.index))
@@ -442,6 +493,16 @@ class Fetcher:
         *,
         output_dir: Path = Path("outputs"),
     ) -> str:
+        return self.export_data(cc, start_date, end_date, output_dir=output_dir).filename
+
+    def export_data(
+        self,
+        cc: str,
+        start_date: QDate,
+        end_date: QDate | None = None,
+        *,
+        output_dir: Path = Path("outputs"),
+    ) -> ExportResult:
         output = self.main(cc, start_date.toPython(), end_date.toPython() if end_date is not None else None)
         name = re.sub(r"[^\u0E00-\u0E7Fa-zA-Z'. ]", "_", cc)
         dates = start_date.toString("yyyy-MM-dd")
@@ -453,12 +514,13 @@ class Fetcher:
         output_dir.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=output_dir, suffix=".xlsx", delete=False) as file:
             temporary_path = Path(file.name)
+        issue_count = 0
         try:
             if self._healthinsight_template is not None:
-                self._write_healthinsight(output, temporary_path)
+                issue_count = self._write_healthinsight(output, temporary_path)
             else:
                 self._write_legacy(output, temporary_path)
             temporary_path.replace(output_dir / filename)
         finally:
             temporary_path.unlink(missing_ok=True)
-        return filename
+        return ExportResult(filename, issue_count)
