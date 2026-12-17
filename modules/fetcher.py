@@ -21,10 +21,22 @@ _NUMBER_LITERAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?
 _MAX_HEALTHINSIGHT_DECIMAL = Decimal("79228162514264337593543950335")
 _SPECIFIC_GRAVITY = "UA-Sp.gr"
 _LDL = "Lipid-LDL"
+_TG_ABOVE_LIMIT = (
+    r"(?:ค่า\s*)?(?:ไขมัน\s*)?(?:ไตรกลีเซอไรด์|triglycerides?|TG)\s*"
+    r"(?:เกิน|สูงกว่า|มากกว่า|>|above|over|greater\s+than|exceeds?)\s*"
+    r"[0-9]+(?:\.[0-9]+)?(?:\s*(?:mg\s*/\s*dL|mmol\s*/\s*L))?"
+)
+_LDL_UNAVAILABLE = (
+    r"(?:LDL(?:-C)?\s*:?\s*)?"
+    r"(?:ไม่สามารถ\s*คำนวณ(?:\s*ค่า)?(?:\s*LDL(?:-C)?)?(?:\s*ได้)?"
+    r"|คำนวณ(?:\s*(?:ค่า\s*)?LDL(?:-C)?)?\s*ไม่(?:ได้|สำเร็จ)"
+    r"|(?:(?:cannot|can not|can't|could not|unable to)\s+(?:be\s+)?calculated?"
+    r"|not\s+calcul(?:ated|able))(?:\s+LDL(?:-C)?)?)"
+)
 _LDL_CALCULATION_NOTE = re.compile(
-    r"ไม่สามารถ\s*คำนวณ|คำนวณ\s*(?:ค่า\s*LDL\s*)?ไม่(?:ได้|สำเร็จ)"
-    r"|\b(?:(?:cannot|can not|can't|could not|unable to)\s+(?:be\s+)?calculate(?:d)?"
-    r"|not\s+calcul(?:ated|able))\b",
+    rf"(?:{_TG_ABOVE_LIMIT}[\s,;:]*)?{_LDL_UNAVAILABLE}"
+    rf"(?:\s*(?:[,;:]?\s*(?:เนื่องจาก|เพราะ|due to|because(?: of)?|when)?\s*{_TG_ABOVE_LIMIT}"
+    rf"|\(\s*{_TG_ABOVE_LIMIT}\s*\)))?[.!]?",
     re.IGNORECASE,
 )
 
@@ -391,8 +403,10 @@ class Fetcher:
                 data.cell(row=row, column=columns["Index"][0], value=row - 1)
                 for (field, column, data_type), value in zip(bindings, values):
                     try:
-                        if (field == _LDL and data_type == "Number" and isinstance(value, str)
-                                and _LDL_CALCULATION_NOTE.search(value)):
+                        if (
+                            field == _LDL and data_type == "Number" and isinstance(value, str)
+                            and _LDL_CALCULATION_NOTE.fullmatch(value.strip())
+                        ):
                             # A missing LDL stays importable while Excel retains the original lab note.
                             data.cell(row=row, column=column).comment = Comment(value, "HOSxP", width=360)
                             continue

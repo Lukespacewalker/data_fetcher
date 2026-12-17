@@ -384,6 +384,7 @@ class HealthInsightExportTests(unittest.TestCase):
             ("Gender", "9"), ("Gender", ">1"), ("Lipid-LDL", "<=95"), ("Lipid-LDL", "≥95"),
             ("Lipid-LDL", "<95 mg/dL"), ("Lipid-LDL", ">1e-29"),
             ("Lipid-LDL", ">79228162514264337593543950336"), ("Lipid-LDL", ">0.12345678901234567890123456789"),
+            ("Lipid-LDL", "Direct LDL 137 mg/dL; calculated LDL not calculated because TG > 400 mg/dL"),
         ):
             invalid_source = self.source.copy()
             invalid_source.at[0, field] = invalid
