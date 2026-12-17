@@ -235,6 +235,33 @@ class ExportTests(unittest.TestCase):
                 with self.assertRaises(LabMappingError):
                     read_lab_mapping(path, lab_dict.keys())
 
+    def test_healthinsight_preserves_uncalculated_ldl_as_a_note(self):
+        note = "ไตรกลีเซอไรด์เกิน 400 mg/dL ไม่สามารถคำนวณ LDL ได้"
+        with self.fetcher.engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO lab_head VALUES ('V-001', 3)")
+            conn.exec_driver_sql("UPDATE lab_order SET lab_order_result = ? WHERE lab_items_code = 879", (note,))
+            conn.exec_driver_sql("INSERT INTO lab_order VALUES (3, 879, 'LDL computed', ?)", (note,))
+            conn.exec_driver_sql("INSERT INTO lab_order VALUES (3, 567, 'Triglycerides', '450')")
+
+        template = Path(__file__).resolve().parents[1] / "templates" / "HealthInsight.xlsx"
+        self.fetcher.change_template(template)
+        filename = self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
+        workbook = load_workbook(self.output_dir / filename)
+        try:
+            data = workbook["Data"]
+            columns = {cell.value: cell.column for cell in data[1]}
+            self.assertEqual(data.cell(2, columns["VisitNumber"]).value, "V-001")
+            self.assertEqual(data.cell(2, columns["Lipid-TG"]).value, 450)
+            calculated = data.cell(2, columns["Lipid-LDL"])
+            self.assertIsNone(calculated.value)
+            self.assertEqual(calculated.comment.text, note)
+            self.assertEqual(data.cell(3, columns["VisitNumber"]).value, "V-002")
+            direct = data.cell(3, columns["Lipid-LDL"])
+            self.assertEqual((direct.value, direct.data_type), (95, "n"))
+            self.assertIsNone(direct.comment)
+        finally:
+            workbook.close()
+
     def test_failed_export_leaves_the_previous_workbook_intact(self):
         filename = self.fetcher.get_data("sample's", self.start, self.end, output_dir=self.output_dir)
         workbook = self.output_dir / filename

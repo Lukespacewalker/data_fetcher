@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
+from openpyxl.comments import Comment
 from openpyxl.utils.exceptions import IllegalCharacterError
 from PySide6.QtCore import QDate
 from sqlalchemy import URL, bindparam, create_engine, text
@@ -19,6 +20,13 @@ _GROUPED_NUMBER = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?(?
 _NUMBER_LITERAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _MAX_HEALTHINSIGHT_DECIMAL = Decimal("79228162514264337593543950335")
 _SPECIFIC_GRAVITY = "UA-Sp.gr"
+_LDL = "Lipid-LDL"
+_LDL_CALCULATION_NOTE = re.compile(
+    r"ไม่สามารถ\s*คำนวณ|คำนวณ\s*(?:ค่า\s*LDL\s*)?ไม่(?:ได้|สำเร็จ)"
+    r"|\b(?:(?:cannot|can not|can't|could not|unable to)\s+(?:be\s+)?calculate(?:d)?"
+    r"|not\s+calcul(?:ated|able))\b",
+    re.IGNORECASE,
+)
 
 
 class NoMatchesError(Exception):
@@ -125,8 +133,8 @@ lab_dict = {
     559: "Sugar-HbA1C",
     566: "Lipid-TC",
     568: "Lipid-HDL",
-    1135: "Lipid-LDL",
-    879: "Lipid-LDL",
+    1135: _LDL,
+    879: _LDL,
     567: "Lipid-TG",
     538: "Kidney-BUN",
     539: "Kidney-Cr",
@@ -334,8 +342,8 @@ class Fetcher:
             main_df["HX-Allergy"] = main_df["HX-Allergy"].astype("string").fillna("-")
             main_df["HX-Smoking"] = main_df["HX-Smoking"].astype("string").str.replace("ไม่เคยสูบ", "-")
             main_df["HX-Alcohol"] = main_df["HX-Alcohol"].astype("string").str.replace("ไม่ดื่ม", "-")
-            if "Lipid-LDL" in main_df:
-                main_df["Lipid-LDL"] = pd.to_numeric(main_df["Lipid-LDL"], errors="coerce")
+            if _LDL in main_df:
+                main_df[_LDL] = pd.to_numeric(main_df[_LDL], errors="coerce")
             if {"UA-Sq.Epi", "UA-Color"}.issubset(main_df.columns):
                 epi = main_df["UA-Sq.Epi"].astype(object)
                 main_df["UA-Sq.Epi"] = epi.mask(main_df["UA-Color"].notna() & epi.isna(), "-")
@@ -383,6 +391,11 @@ class Fetcher:
                 data.cell(row=row, column=columns["Index"][0], value=row - 1)
                 for (field, column, data_type), value in zip(bindings, values):
                     try:
+                        if (field == _LDL and data_type == "Number" and isinstance(value, str)
+                                and _LDL_CALCULATION_NOTE.search(value)):
+                            # A missing LDL stays importable while Excel retains the original lab note.
+                            data.cell(row=row, column=column).comment = Comment(value, "HOSxP", width=360)
+                            continue
                         converted = _healthinsight_value(field, data_type, value)
                         if converted is None:
                             continue
