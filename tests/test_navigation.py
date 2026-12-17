@@ -2,6 +2,7 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from mysql.connector.errors import NotSupportedError, ProgrammingError
@@ -99,6 +100,50 @@ class NavigationTests(unittest.TestCase):
         bottom = page.open_file.mapTo(pane.viewport(), QPoint(0, page.open_file.height())).y()
         self.assertLessEqual(bottom, pane.viewport().height())
 
+    def test_export_with_import_issues_keeps_result_actions_available(self):
+        self.window.resize(590, 430)
+        page = self.window.export_page
+        connection = self.window.connection_page
+        connection.address.setText("127.0.0.1")
+        connection.username.setText("reader")
+        connection.database.setText("test")
+        page.complaint.setText("sample")
+        output = self.path / "outputs" / "report.xlsx"
+        output.parent.mkdir()
+        output.touch()
+
+        with (
+            patch.object(self.window.template_controls, "validate_selection", return_value=b"fixture"),
+            patch("modules.fetcher.Fetcher") as constructor,
+        ):
+            fetcher = constructor.return_value
+            fetcher.export_data.return_value = SimpleNamespace(filename=output.name, issue_count=3)
+            page.start_export()
+            deadline = QDeadlineTimer(4000)
+            while page.is_running() and not deadline.hasExpired():
+                QTest.qWait(10)
+            self.assertFalse(page.is_running())
+            fetcher.export_data.assert_called_once()
+
+        self.assertEqual(page.status_title.property("state"), "warning")
+        self.assertEqual(page.status_title.text(), "ส่งออกสำเร็จ มีรายการที่ต้องตรวจสอบ")
+        self.assertEqual(page.details.text(), "ตรวจสอบ 3 รายการในชีต Import Issues\nreport.xlsx")
+        viewport = self.window.export_view.viewport()
+        for action in (page.open_file, page.open_folder):
+            self.assertTrue(action.isVisible() and action.isEnabled())
+            self.assertGreaterEqual(action.mapTo(viewport, QPoint()).y(), 0)
+            self.assertLessEqual(action.mapTo(viewport, QPoint(0, action.height())).y(), viewport.height())
+        with patch("app.QDesktopServices.openUrl", return_value=True) as open_url:
+            page.open_file.click()
+            self.assertEqual(Path(open_url.call_args.args[0].toLocalFile()), output)
+
+        connection.port.setText("invalid")
+        page.start_export()
+        self.assertEqual(page.status_title.property("state"), "error")
+        self.assertFalse(page.open_file.isVisible())
+        self.assertIsNone(page._result_file)
+        self.assertTrue(page.open_folder.isEnabled())
+
     def test_exports_explain_unsupported_mysql_auth_without_exposing_driver_details(self):
         settings = ConnectionSettings("127.0.0.1", "3306", "reader", "fixture-password", "test")
         job = ExportJob(settings, self.path / "test.xlsx", "sample", None, None, self.path / "outputs")
@@ -118,10 +163,10 @@ class NavigationTests(unittest.TestCase):
         )
         for original, message in cases:
             with self.subTest(message=message), patch("modules.fetcher.Fetcher") as constructor:
-                constructor.return_value.get_data.side_effect = DBAPIError(
+                constructor.return_value.export_data.side_effect = DBAPIError(
                     "fixture query", {"password": "fixture-password"}, original
                 )
-                self.assertEqual(job.export(), ("error", message))
+                self.assertEqual(job.export(), ("error", message, 0))
                 constructor.return_value.close.assert_called_once()
 
     def test_compact_settings_scrollbar_thumb_clears_the_resize_edge(self):

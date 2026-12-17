@@ -305,7 +305,7 @@ class TemplateControls(QFrame):
 
 
 class ExportJob(QObject):
-    completed = Signal(str, str)
+    completed = Signal(str, str, int)
 
     def __init__(self, settings, template, complaint, start, end, output_dir, *, lab_mapping_path=None):
         super().__init__()
@@ -320,17 +320,18 @@ class ExportJob(QObject):
     @Slot()
     def run(self):
         try:
-            state, detail = self.export()
+            state, detail, issue_count = self.export()
         except Exception:
             state = "error"
             detail = "เกิดข้อผิดพลาดระหว่างสร้างไฟล์ กรุณาตรวจสอบเทมเพลตและลองใหม่"
-        self.completed.emit(state, detail)
+            issue_count = 0
+        self.completed.emit(state, detail, issue_count)
 
-    def export(self) -> tuple[str, str]:
+    def export(self) -> tuple[str, str, int]:
         from mysql.connector.errors import NotSupportedError
         from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-        from modules.fetcher import Fetcher, HealthInsightValueError, NoMatchesError, lab_dict
+        from modules.fetcher import Fetcher, NoMatchesError, lab_dict
 
         settings = self.settings
         fetcher = None
@@ -345,29 +346,27 @@ class ExportJob(QObject):
             except LabMappingError:
                 raise
             except Exception:
-                return "error", "อ่านเทมเพลตไม่ได้ กรุณาตรวจสอบว่าเป็นไฟล์ .xlsx ที่เปิดได้"
-            name = fetcher.get_data(self.complaint, self.start, self.end, output_dir=self.output_dir)
+                return "error", "อ่านเทมเพลตไม่ได้ กรุณาตรวจสอบว่าเป็นไฟล์ .xlsx ที่เปิดได้", 0
+            result = fetcher.export_data(self.complaint, self.start, self.end, output_dir=self.output_dir)
         except LabMappingError as error:
-            return "error", str(error)
+            return "error", str(error), 0
         except NoMatchesError:
-            return "warning", "ลองปรับอาการสำคัญหรือช่วงวันที่แล้วค้นหาอีกครั้ง"
-        except HealthInsightValueError as error:
-            return "error", f"ข้อมูลแถว {error.row} ในคอลัมน์ {error.field} ไม่ตรงกับชนิดข้อมูลของ HealthInsight"
+            return "warning", "ลองปรับอาการสำคัญหรือช่วงวันที่แล้วค้นหาอีกครั้ง", 0
         except DBAPIError as error:
             original = error.orig
             if isinstance(original, NotSupportedError):
                 message = original.msg or ""
                 if message.startswith("Authentication plugin '") and message.endswith("' is not supported"):
-                    return "error", "โปรแกรมรุ่นนี้ไม่รองรับวิธียืนยันตัวตนที่บัญชี MySQL ใช้"
+                    return "error", "โปรแกรมรุ่นนี้ไม่รองรับวิธียืนยันตัวตนที่บัญชี MySQL ใช้", 0
             if getattr(original, "errno", None) in {1044, 1045, 1049, 2002, 2003, 2005, 2006, 2013, 2055}:
-                return "error", "เชื่อมต่อ MySQL ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่าการเชื่อมต่อ"
-            return "error", "อ่านข้อมูลจาก HosXP ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อและสิทธิ์การอ่านฐานข้อมูล"
+                return "error", "เชื่อมต่อ MySQL ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่าการเชื่อมต่อ", 0
+            return "error", "อ่านข้อมูลจาก HosXP ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อและสิทธิ์การอ่านฐานข้อมูล", 0
         except SQLAlchemyError:
-            return "error", "อ่านข้อมูลจาก HosXP ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่า MySQL"
+            return "error", "อ่านข้อมูลจาก HosXP ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่า MySQL", 0
         except OSError:
-            return "error", "บันทึกไฟล์ไม่ได้ กรุณาปิดไฟล์ Excel ที่เปิดอยู่และตรวจสอบสิทธิ์ในโฟลเดอร์ผลลัพธ์"
+            return "error", "บันทึกไฟล์ไม่ได้ กรุณาปิดไฟล์ Excel ที่เปิดอยู่และตรวจสอบสิทธิ์ในโฟลเดอร์ผลลัพธ์", 0
         else:
-            return "success", name
+            return "success", result.filename, result.issue_count
         finally:
             if fetcher is not None:
                 fetcher.close()
@@ -646,6 +645,7 @@ class ExportPage(QWidget):
     def start_export(self):
         if not self.search.isEnabled():
             return
+        self.clear_result()
         if self.template_controls.is_checking():
             self.show_status(
                 "warning", "กำลังตรวจสอบเทมเพลต",
@@ -666,8 +666,6 @@ class ExportPage(QWidget):
             )
             return
 
-        self._result_file = None
-        self.open_file.hide()
         self.progress.show()
         self.search.setText("กำลังส่งออก…")
         self.show_status("working", "กำลังค้นหา", "ระบบกำลังอ่านข้อมูลจาก HosXP และเตรียมไฟล์ Excel")
@@ -687,16 +685,26 @@ class ExportPage(QWidget):
         self.refresh_search()
         self._thread.start()
 
-    @Slot(str, str)
-    def show_outcome(self, state, detail):
+    def clear_result(self):
+        self._result_file = None
+        self.open_file.hide()
+
+    @Slot(str, str, int)
+    def show_outcome(self, state, detail, issue_count=0):
         if state == "success":
             self._result_file = self.output_dir / detail
-            self.show_status(state, "ส่งออกสำเร็จ", detail)
             self.open_file.show()
-        elif state == "warning":
-            self.show_status(state, "ไม่พบข้อมูล", detail)
-        else:
-            self.show_status(state, "ส่งออกไม่สำเร็จ", detail)
+            if issue_count > 0:
+                self.show_status(
+                    "warning", "ส่งออกสำเร็จ มีรายการที่ต้องตรวจสอบ",
+                    f"ตรวจสอบ {issue_count} รายการในชีต Import Issues\n{detail}",
+                )
+            else:
+                self.show_status(state, "ส่งออกสำเร็จ", detail)
+            return
+        self.clear_result()
+        title = "ไม่พบข้อมูล" if state == "warning" else "ส่งออกไม่สำเร็จ"
+        self.show_status(state, title, detail)
 
     @Slot()
     def finish_export(self):
