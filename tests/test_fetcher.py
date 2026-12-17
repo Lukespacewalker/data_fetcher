@@ -518,3 +518,25 @@ class HealthInsightExportTests(unittest.TestCase):
     def test_template_must_be_blank_below_its_headers(self):
         with self.assertRaisesRegex(ValueError, "must be blank"):
             self.fetcher.change_template(self.template(data_row=[1, "Previous row"]))
+
+    def test_reports_missing_required_values_but_keeps_other_values(self):
+        self.fetcher.change_template(self.template())
+        self.source.at[0, "Name"] = "-"
+        self.source.at[0, "HospitalNumber"] = None
+        result = self.export_result()
+        self.assertEqual(result.issue_count, 2)
+        workbook = load_workbook(self.output_dir / result.filename)
+        try:
+            self.assertEqual([row[:4] for row in list(workbook["Import Issues"].values)[1:]], [
+                (3, "B3", "Name", "-"), (3, "E3", "HospitalNumber", None),
+            ])
+            self.assertEqual(workbook["Data"]["J3"].value, 95.5)
+        finally:
+            workbook.close()
+
+    def test_rejects_unknown_type_in_the_template_before_exporting(self):
+        bad_headers = {**self.headers, "CBC-WBCCount": "Unsupported metadata type"}
+        with patch.object(self, "headers", bad_headers):
+            with self.assertRaisesRegex(ValueError, "unsupported type"):
+                self.fetcher.change_template(self.template())
+        self.assertFalse(self.output_dir.exists())

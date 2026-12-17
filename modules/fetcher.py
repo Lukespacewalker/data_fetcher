@@ -47,6 +47,9 @@ _INVALID_XLSX_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe
 _XLSX_TEXT_LIMIT = 32767
 _ISSUE_DETAILS_LIMIT = 1_048_574  # Reserve a row each for the header and overflow notice.
 _ISSUE_WRAP = Alignment(vertical="top", wrap_text=True)
+_EXPORT_DATA_TYPES = {"Text", "Number", "Date (YYYY-MM-DD)", "Date/Time"}
+_TEMPLATE_DATA_TYPES = _EXPORT_DATA_TYPES | {"Number (0–5)", "Boolean (0 or 1)"}
+_REQUIRED_HEALTHINSIGHT_FIELDS = {"Title", "Name", "Surname", "BirthDate", "Gender", "HospitalNumber", "CitizenId"}
 
 
 class NoMatchesError(Exception):
@@ -249,6 +252,8 @@ class Fetcher:
                 or data_types.get("VisitNumber") != "Text"
             ):
                 raise ValueError("HealthInsight Data headers do not match the dictionary")
+            if not set(data_types.values()) <= _TEMPLATE_DATA_TYPES:
+                raise ValueError("HealthInsight Data Dictionary contains an unsupported type")
             for item in self.lab_mapping.values():
                 if data_types.get(item.field) != "Text":
                     raise LabMappingError(f"เทมเพลต HealthInsight ต้องมีช่องข้อความ {item.field}")
@@ -426,6 +431,8 @@ class Fetcher:
             raise ValueError("HOSxP report fields do not match the HealthInsight template")
 
         bindings = [(field, *columns[field]) for field in fields]
+        if any(data_type not in _EXPORT_DATA_TYPES for _, _, data_type in bindings):
+            raise ValueError("An exported HealthInsight column uses an unsupported type")
         rows = output.sort_values(by="VisitNumber", kind="stable")[fields].itertuples(index=False, name=None)
         workbook = load_workbook(BytesIO(self._healthinsight_template))
         issue_count = 0
@@ -444,27 +451,34 @@ class Fetcher:
                             data.cell(row=row, column=column).comment = Comment(_issue_text(value), "HOSxP", width=360)
                         else:
                             converted = _healthinsight_value(field, data_type, value)
-                            if converted is None:
+                            if (converted is None or converted == "-") and field in _REQUIRED_HEALTHINSIGHT_FIELDS:
+                                reason = "ขาดข้อมูลในช่องบังคับสำหรับนำเข้า HealthInsight"
+                            elif converted is None:
                                 continue
-                            cell = data.cell(row=row, column=column, value=converted)
-                            if isinstance(converted, str):
-                                cell.data_type = "s"
-                            elif data_type == "Date (YYYY-MM-DD)":
-                                cell.number_format = "yyyy-mm-dd"
-                            elif data_type == "Date/Time":
-                                cell.number_format = "yyyy-mm-dd hh:mm:ss"
-                            continue
+                            else:
+                                cell = data.cell(row=row, column=column, value=converted)
+                                if isinstance(converted, str):
+                                    cell.data_type = "s"
+                                elif data_type == "Date (YYYY-MM-DD)":
+                                    cell.number_format = "yyyy-mm-dd"
+                                elif data_type == "Date/Time":
+                                    cell.number_format = "yyyy-mm-dd hh:mm:ss"
+                                continue
                     except (IllegalCharacterError, InvalidOperation, KeyError, OverflowError, ValueError):
                         reason = f"ค่าต้นทางไม่ตรงกับชนิดข้อมูล {data_type} ของ HealthInsight"
+                        if field in _REQUIRED_HEALTHINSIGHT_FIELDS:
+                            reason += " ช่องนี้จำเป็นสำหรับนำเข้า"
 
                     issue_count += 1
                     if issues is None:
                         issues = _create_import_issues(workbook)
                     if issue_count <= _ISSUE_DETAILS_LIMIT:
                         address = f"{get_column_letter(column)}{row}"
-                        issues.append((row, address, field, _issue_text(value), reason))
+                        original = None if pd.isna(value) else _issue_text(value)
+                        issues.append((row, address, field, original, reason))
                         raw = issues.cell(row=issue_count + 1, column=4)
-                        raw.data_type = "s"
+                        if original is not None:
+                            raw.data_type = "s"
                         raw.alignment = _ISSUE_WRAP
                         issues.cell(row=issue_count + 1, column=5).alignment = _ISSUE_WRAP
             if issues is not None:
